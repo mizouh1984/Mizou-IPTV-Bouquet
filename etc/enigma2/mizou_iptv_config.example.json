@@ -1,0 +1,59 @@
+{
+  "plugin": "MizouIPTVBouquet",
+  "version": "2.0.0",
+  "epg_bridge": "EPG Pro Mizou1984",
+  "sources": [
+    {
+      "id": "my_iptv",
+      "name": "My IPTV Bouquet",
+      "mode": "xtream",
+      "server": "http://example.com:8080",
+      "username": "YOUR_USERNAME",
+      "password": "YOUR_PASSWORD",
+      "output": "ts",
+      "m3u_url": "",
+      "selected_categories": []
+    }
+  ],
+  "bouquet": {
+    "stream_type": "4097",
+    "layout": "single_marked",
+    "namespace_hex": "EEEE0000",
+    "onid_hex": "1",
+    "add_group_markers": true,
+    "strip_quality_tags": false
+  },
+  "epg_pro_mizou1984": {
+    "enabled": true,
+    "plugin_path": "/usr/lib/enigma2/python/Plugins/Extensions/EPGProMizou1984",
+    "data_dir": "/etc/enigma2/epgpro",
+    "source_name": "Mizou IPTV (EPG Pro Mizou1984)",
+    "xmltv_url": "",
+    "auto_build_xtream_xmltv": true,
+    "ref_mode": "1_0_1",
+    "auto_trigger_after_update": true,
+    "fallback_to_normalized_name": true
+  },
+  "picons": {
+    "enabled": true,
+    "target_path": "/usr/share/enigma2/picon",
+    "naming": "service_ref",
+    "size": "220x132",
+    "fallback_repo_url": "",
+    "overwrite_existing": false,
+    "timeout_seconds": 8,
+    "auto_download_on_update": true
+  },
+  "schedule": {
+    "enabled": true,
+    "interval": "24h",
+    "cron": "30 4 * * *",
+    "update_on_boot": false,
+    "reload_bouquets": true,
+    "show_screen_notification": true
+  },
+  "web_server": {
+    "enabled": true,
+    "port": 8099
+  }
+}

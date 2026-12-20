@@ -1,0 +1,8 @@
+#!/bin/sh
+mkdir -p /etc/enigma2/epgpro /usr/share/enigma2/picon
+if [ ! -f /etc/enigma2/mizou_iptv_config.json ] && [ -f /etc/enigma2/mizou_iptv_config.example.json ]; then
+  cp /etc/enigma2/mizou_iptv_config.example.json /etc/enigma2/mizou_iptv_config.json
+  chmod 600 /etc/enigma2/mizou_iptv_config.json 2>/dev/null || true
+fi
+echo "Mizou IPTV Bouquet installed. Restart GUI to activate."
+exit 0

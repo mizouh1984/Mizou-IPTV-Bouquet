@@ -1,0 +1,8 @@
+Package: enigma2-plugin-extensions-mizouiptvbouquet
+Version: 2.0.0
+Architecture: all
+Maintainer: Mizou1984
+Section: extra
+Priority: optional
+Homepage: https://github.com/mizou1984/mizou-iptv-bouquet
+Description: Multi-bouquet IPTV converter & periodic updater with PC Web Entry, EPG Pro Mizou1984 bridge & auto picon downloader.

@@ -1,0 +1,4 @@
+#!/bin/sh
+rm -rf /usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet
+sed -i '/MizouIPTVBouquet/d' /etc/cron/crontabs/root 2>/dev/null || true
+exit 0
