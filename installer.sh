@@ -1,20 +1,20 @@
 #!/bin/sh
 # ==========================================================
 # Mizou IPTV Bouquet — Public GitHub Installer for Enigma2
-# Repository: https://github.com/mizou1984/mizou-iptv-bouquet
+# Repository: https://github.com/mizouh1984/MizouIPTVBouquet
 # ==========================================================
 set -e
 
-RAW_BASE="https://raw.githubusercontent.com/mizou1984/mizou-iptv-bouquet/main"
+RAW_BASE="https://raw.githubusercontent.com/mizouh1984/MizouIPTVBouquet/main"
 PLUGIN_DIR="/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet"
 CONF_FILE="/etc/enigma2/mizou_iptv_config.json"
 
 echo "[1/4] Preparing directories..."
 mkdir -p "$PLUGIN_DIR" /etc/enigma2/epgpro /usr/share/enigma2/picon
 
-echo "[2/4] Downloading plugin files from GitHub..."
-for f in __init__.py plugin.py converter.py epg_bridge.py picon_downloader.py web_server.py; do
-  wget -q --no-check-certificate "$RAW_BASE/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet/$f" -O "$PLUGIN_DIR/$f"
+echo "[2/4] Downloading plugin files & icon from GitHub..."
+for f in __init__.py plugin.py converter.py epg_bridge.py picon_downloader.py web_server.py updater.py plugin.png plugin_fhd.png; do
+  wget -q --no-check-certificate "$RAW_BASE/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet/$f" -O "$PLUGIN_DIR/$f" || true
 done
 
 if [ ! -f "$CONF_FILE" ]; then

@@ -1,3 +1,11 @@
+<p align="center">
+  <img src="docs/banner.png" alt="Mizou IPTV Bouquet" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/icon.png" alt="Mizou IPTV Bouquet Icon" width="96" />
+</p>
+
 # Mizou IPTV Bouquet (Enigma2 Plugin)
 
 بلوقن احترافي لأجهزة **Enigma2** لتحويل وإدارة عدة باقات **IPTV** (روابط **M3U** أو **Xtream Codes**) مع تحديث دوري، وربط تلقائي ببلوقن **EPG Pro Mizou1984**، وتحميل تلقائي لشعارات القنوات (**Picons**)، وواجهة ويب مدمجة لإدخال البيانات بسهولة من الكمبيوتر!
@@ -21,13 +29,13 @@
 ## التثبيت السريع عبر Telnet / SSH
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/mizou1984/mizou-iptv-bouquet/main/installer.sh | sh
+wget -qO- https://raw.githubusercontent.com/mizouh1984/MizouIPTVBouquet/main/installer.sh | sh
 ```
 
-أو تحميل ملف `.ipk` مباشرة من صفحة [Releases](https://github.com/mizou1984/mizou-iptv-bouquet/releases) وتثبيته عبر:
+أو تحميل ملف `.ipk` مباشرة من صفحة [Releases](https://github.com/mizouh1984/MizouIPTVBouquet/releases) وتثبيته عبر:
 
 ```sh
-opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.0.0_all.ipk
+opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.0.1_all.ipk
 ```
 
 بعد التثبيت أعد تشغيل واجهة Enigma2 (`Restart GUI`).
@@ -49,11 +57,11 @@ opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.0.0_all.ipk
 
 ## النشر والتحديث على GitHub
 
-1. ارفع محتويات هذا المجلد إلى مستودعك `https://github.com/mizou1984/mizou-iptv-bouquet`.
+1. ارفع محتويات هذا المجلد إلى مستودعك `https://github.com/mizouh1984/MizouIPTVBouquet`.
 2. لإنشاء نسخة `.ipk` تلقائياً عبر GitHub Actions، أنشئ Tag للإصدار:
    ```sh
-   git tag v2.0.0
-   git push origin v2.0.0
+   git tag v2.0.1
+   git push origin v2.0.1
    ```
 3. سيتم بناء ملف `.ipk` وإرفاقه تلقائياً في صفحة **Releases**.
 

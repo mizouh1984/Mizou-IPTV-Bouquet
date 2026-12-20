@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.0)
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.1)
 - Opens directly to your Bouquets list
 - Green button: Add Server / Playlist (stacked Host -> Username -> Password)
 - Blue button: PC Web Config Panel (http://<BOX_IP>:8099)
-- MENU button: Full Settings (Stream Engine, Cron, EPG Pro Mizou1984, Picons)
+- MENU button: Full Settings (Stream Engine, Cron, EPG Pro Mizou1984, Picons, Auto-Update)
+- INFO button: Check & Apply Auto-Update from GitHub
 """
 from __future__ import print_function
 from Plugins.Plugin import PluginDescriptor
@@ -36,6 +37,7 @@ from .converter import (
     _slugify,
 )
 from .web_server import start_web_server, get_web_server_url
+from .updater import check_for_update, apply_update, get_current_version
 
 _AUTO_TIMER = None
 
@@ -133,10 +135,11 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     skin = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="840,540" title="Settings (MENU) — Mizou IPTV Bouquet">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="840,540" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.1">
       <widget name="config" position="30,30" size="780,410" itemHeight="38" scrollbarMode="showOnDemand" />
-      <widget source="key_red" render="Label" position="30,465" size="200,45" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="250,465" size="260,45" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
+      <widget source="key_red" render="Label" position="30,465" size="180,45" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
+      <widget source="key_green" render="Label" position="230,465" size="250,45" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
+      <widget source="key_yellow" render="Label" position="500,465" size="310,45" font="Regular;20" halign="center" valign="center" backgroundColor="#a08500" />
     </screen>
     """
 
@@ -174,6 +177,8 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         ])
         self.c_web_auto = ConfigYesNo(default=bool(web.get("enabled", True)))
         self.c_web_port = ConfigInteger(default=int(web.get("port", 8099)), limits=(1024, 65535))
+        upd = cfg.get("auto_update", {})
+        self.c_upd_check = ConfigYesNo(default=bool(upd.get("auto_check_on_start", False)))
 
         entries = [
             getConfigListEntry("Stream Engine (مشغل البث)", self.c_stype),
@@ -189,16 +194,58 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             getConfigListEntry("Picon Naming Mode", self.c_pic_name),
             getConfigListEntry("Start PC Web Panel Automatically", self.c_web_auto),
             getConfigListEntry("PC Web Panel Port", self.c_web_port),
+            getConfigListEntry("Auto-Check Plugin Updates (فحص تحديث البلوقن)", self.c_upd_check),
         ]
         ConfigListScreen.__init__(self, entries, session=session)
         self["key_red"] = StaticText("Cancel")
         self["key_green"] = StaticText("Save Settings")
+        self["key_yellow"] = StaticText("Auto-Update Plugin")
         self["actions"] = ActionMap(["ColorActions", "SetupActions", "CancelActions"], {
             "cancel": self.close,
             "red": self.close,
             "green": self.save,
             "ok": self.save,
+            "yellow": self.runAutoUpdate,
         }, -1)
+
+    def runAutoUpdate(self):
+        try:
+            info = check_for_update()
+            if not info.get("has_update"):
+                self.session.open(
+                    MessageBox,
+                    "Plugin is already up to date (v%s)." % info.get("current", get_current_version()),
+                    MessageBox.TYPE_INFO,
+                    timeout=6,
+                )
+                return
+
+            def _do_install(answer):
+                if not answer:
+                    return
+                try:
+                    res = apply_update()
+                    self.session.open(
+                        MessageBox,
+                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI to apply." % (
+                            res["current"], res["latest"], res["updated_files"]
+                        ),
+                        MessageBox.TYPE_INFO,
+                        timeout=10,
+                    )
+                except Exception as exc:
+                    self.session.open(MessageBox, "Auto-update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+
+            self.session.openWithCallback(
+                _do_install,
+                MessageBox,
+                "New version available: v%s (current v%s).\nInstall automatic update now?" % (
+                    info["latest"], info["current"]
+                ),
+                MessageBox.TYPE_YESNO,
+            )
+        except Exception as exc:
+            self.session.open(MessageBox, "Could not check for updates: %s" % exc, MessageBox.TYPE_ERROR, timeout=8)
 
     def save(self):
         cfg = load_config()
@@ -215,6 +262,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         cfg["picons"]["naming"] = self.c_pic_name.value
         cfg["web_server"]["enabled"] = self.c_web_auto.value
         cfg["web_server"]["port"] = self.c_web_port.value
+        cfg["auto_update"]["auto_check_on_start"] = self.c_upd_check.value
         save_config(cfg)
         sync_cron_job(cfg)
         self.session.openWithCallback(lambda *_: self.close(), MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
@@ -222,7 +270,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
 class MizouIPTVBouquetScreen(Screen):
     skin = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="860,520" title="Mizou IPTV Bouquet — Bouquets">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="860,520" title="Mizou IPTV Bouquet v2.0.1 — Bouquets">
       <widget name="header" position="30,20" size="800,34" font="Regular;20" foregroundColor="#38bdf8" />
       <widget name="bouquets" position="30,65" size="800,320" itemHeight="44" scrollbarMode="showOnDemand" />
       <widget name="footer" position="30,395" size="800,34" font="Regular;18" foregroundColor="#8ea3b8" />
@@ -236,14 +284,14 @@ class MizouIPTVBouquetScreen(Screen):
     def __init__(self, session):
         Screen.__init__(self, session)
         self.sources = []
-        self["header"] = Label("Your IPTV Bouquets (Press OK to Update · MENU for Settings)")
+        self["header"] = Label("Mizou IPTV Bouquets v%s (OK: Update · MENU: Settings · INFO: Auto-Update)" % get_current_version())
         self["bouquets"] = MenuList([])
         self["footer"] = Label("")
         self["key_red"] = StaticText("Delete")
         self["key_green"] = StaticText("Add Server")
         self["key_yellow"] = StaticText("Edit / Update")
         self["key_blue"] = StaticText("PC Web Entry")
-        self["actions"] = ActionMap(["ColorActions", "OkCancelActions", "MenuActions"], {
+        self["actions"] = ActionMap(["ColorActions", "OkCancelActions", "MenuActions", "EPGSelectActions"], {
             "cancel": self.close,
             "ok": self.updateSelected,
             "green": self.openAdd,
@@ -251,6 +299,7 @@ class MizouIPTVBouquetScreen(Screen):
             "red": self.deleteSelected,
             "blue": self.showWebUrl,
             "menu": self.openSettings,
+            "info": self.autoUpdatePlugin,
         }, -1)
         self.refreshList()
 
@@ -269,7 +318,7 @@ class MizouIPTVBouquetScreen(Screen):
         self["bouquets"].setList(items)
         url = get_web_server_url()
         self["footer"].setText(
-            ("PC Entry: %s  |  Press MENU for Settings" % url) if url else "Press Blue to start PC Web Entry  |  MENU for Settings"
+            ("PC Entry: %s  |  MENU: Settings  |  INFO: Auto-Update" % url) if url else "Blue: PC Web Entry  |  MENU: Settings  |  INFO: Auto-Update"
         )
 
     def _current(self):
@@ -327,6 +376,45 @@ class MizouIPTVBouquetScreen(Screen):
         except Exception as exc:
             self.session.open(MessageBox, "Could not start PC Web Panel: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
 
+    def autoUpdatePlugin(self):
+        try:
+            info = check_for_update()
+            if not info.get("has_update"):
+                self.session.open(
+                    MessageBox,
+                    "Mizou IPTV Bouquet is up to date (v%s)." % info.get("current", get_current_version()),
+                    MessageBox.TYPE_INFO,
+                    timeout=6,
+                )
+                return
+
+            def _do_install(answer):
+                if not answer:
+                    return
+                try:
+                    res = apply_update()
+                    self.session.open(
+                        MessageBox,
+                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI to apply." % (
+                            res["current"], res["latest"], res["updated_files"]
+                        ),
+                        MessageBox.TYPE_INFO,
+                        timeout=10,
+                    )
+                except Exception as exc:
+                    self.session.open(MessageBox, "Auto-update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+
+            self.session.openWithCallback(
+                _do_install,
+                MessageBox,
+                "New version available: v%s (current v%s).\nInstall automatic update now?" % (
+                    info["latest"], info["current"]
+                ),
+                MessageBox.TYPE_YESNO,
+            )
+        except Exception as exc:
+            self.session.open(MessageBox, "Could not check for updates: %s" % exc, MessageBox.TYPE_ERROR, timeout=8)
+
 
 def _background_tick():
     try:
@@ -365,6 +453,7 @@ def Plugins(**kwargs):
         PluginDescriptor(
             name="Mizou IPTV Bouquet",
             description="Multi-Bouquet IPTV Converter, PC Web Entry, EPG Pro Mizou1984 & Picons",
+            icon="plugin.png",
             where=[PluginDescriptor.WHERE_PLUGINMENU],
             fnc=main,
         ),

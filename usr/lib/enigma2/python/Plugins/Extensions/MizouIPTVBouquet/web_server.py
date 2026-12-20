@@ -34,6 +34,7 @@ from .converter import (
     sync_cron_job,
     _slugify,
 )
+from .updater import check_for_update, apply_update, get_current_version
 
 _SERVER = None
 _THREAD = None
@@ -120,8 +121,15 @@ function toggleMode(v){
 </script>
 </head>
 <body><div class="wrap">
-<h1>Mizou IPTV Bouquet</h1>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
+<div>
+<h1>Mizou IPTV Bouquet <span class="sub mono">v2.0.1</span></h1>
 <div class="sub">واجهة إدخال السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
+</div>
+<form method="post" action="/self-update">
+<button class="btn" style="margin-top:0;background:#16a34a;color:#fff" type="submit">تحديث تلقائي للبلوقن</button>
+</form>
+</div>
 %s
 <div class="card">
 <h2>الباقات المضافة حالياً</h2>
@@ -141,7 +149,7 @@ function toggleMode(v){
 </select>
 <div id="xt_box">
 <label>رابط السيرفر والهوست (Server / Host)</label>
-<input type="url" dir="ltr" class="mono" name="server" placeholder="http://example.com:8080">
+<input type="text" dir="ltr" class="mono" name="server" placeholder="http://example.com:8080">
 <label>اسم المستخدم (Username)</label>
 <input type="text" dir="ltr" class="mono" name="username" placeholder="username">
 <label>كلمة المرور (Password)</label>
@@ -151,7 +159,7 @@ function toggleMode(v){
 </div>
 <div id="m3u_box" style="display:none">
 <label>رابط قائمة M3U</label>
-<input type="url" dir="ltr" class="mono" name="m3u_url" placeholder="https://example.com/playlist.m3u">
+<input type="text" dir="ltr" class="mono" name="m3u_url" placeholder="https://example.com/playlist.m3u">
 </div>
 <label><input type="checkbox" name="update_now" value="1" checked style="width:auto"> تحميل القنوات وربط EPG Pro Mizou1984 والشعارات فوراً</label>
 <button class="btn" type="submit">حفظ الباقة</button>
@@ -236,12 +244,16 @@ class _Handler(BaseHTTPRequestHandler):
                 mode = "m3u_url" if form.get("mode") == "m3u_url" else "xtream"
                 server = (form.get("server") or "").strip()
                 m3u_url = (form.get("m3u_url") or "").strip()
+                if server and not server.lower().startswith(("http://", "https://")):
+                    server = "http://" + server
+                if m3u_url and not m3u_url.lower().startswith(("http://", "https://")):
+                    m3u_url = "http://" + m3u_url
                 if not name:
                     raise ValueError("يرجى إدخال اسم الباقة.")
-                if mode == "xtream" and not (server.startswith("http://") or server.startswith("https://")):
-                    raise ValueError("رابط السيرفر يجب أن يبدأ بـ http:// أو https://")
-                if mode == "m3u_url" and not (m3u_url.startswith("http://") or m3u_url.startswith("https://")):
-                    raise ValueError("رابط M3U يجب أن يبدأ بـ http:// أو https://")
+                if mode == "xtream" and not server:
+                    raise ValueError("يرجى إدخال رابط السيرفر أو الهوست.")
+                if mode == "m3u_url" and not m3u_url:
+                    raise ValueError("يرجى إدخال رابط M3U.")
                 entry = upsert_source({
                     "id": _slugify(name),
                     "name": name,
@@ -255,7 +267,7 @@ class _Handler(BaseHTTPRequestHandler):
                 msg = "تم حفظ الباقة: %s" % name
                 if form.get("update_now") == "1":
                     res = run_update(entry["id"])
-                    msg += " (تم تحديث %d قناة وتنزيل %d شعار وربط EPG Pro Mizou1984)" % (res["channels"], res["picons_ok"])
+                    msg += " (تم تحميل %d قناة وتنزيل %d شعار وربط EPG Pro Mizou1984)" % (res["channels"], res["picons_ok"])
                 self._send_html(_render_page(message=msg))
                 return
 
@@ -280,6 +292,15 @@ class _Handler(BaseHTTPRequestHandler):
                 save_config(cfg)
                 sync_cron_job(cfg)
                 self._send_html(_render_page(message="تم حفظ الإعدادات وتحديث جدول التحديث الدوري."))
+                return
+
+            if self.path == "/self-update":
+                info = check_for_update()
+                if not info.get("has_update"):
+                    self._send_html(_render_page(message="البلوقن محدث بالفعل إلى آخر إصدار (v%s)." % info.get("current", get_current_version())))
+                    return
+                res = apply_update()
+                self._send_html(_render_page(message="تم التحديث التلقائي من v%s إلى v%s (%d ملف). أعد تشغيل واجهة Enigma2 لتفعيل التحديث." % (res["current"], res["latest"], res["updated_files"])))
                 return
 
             self._send_html(_render_page(error="مسار غير معروف."), 404)

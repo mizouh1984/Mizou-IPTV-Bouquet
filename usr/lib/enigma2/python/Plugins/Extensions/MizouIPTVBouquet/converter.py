@@ -4,18 +4,21 @@ Mizou IPTV Bouquet Converter & Multi-Bouquet Updater Engine
 Python 2/3 compatible for OpenATV, OpenPLi, Pure2, OpenViX, BlackHole.
 """
 from __future__ import print_function
+import gzip
 import io
 import json
 import os
 import re
+import ssl
 import time
 
 try:
     from urllib.request import Request, urlopen
-    from urllib.parse import quote
+    from urllib.parse import quote, urlparse
 except ImportError:
     from urllib2 import Request, urlopen
     from urllib import quote
+    from urlparse import urlparse
 
 from .epg_bridge import write_epg_mappings, trigger_epg_pro_refresh
 from .picon_downloader import download_picons
@@ -24,13 +27,18 @@ CONFIG_PATH = "/etc/enigma2/mizou_iptv_config.json"
 BOUQUETS_TV = "/etc/enigma2/bouquets.tv"
 ENIGMA2_DIR = "/etc/enigma2"
 CRON_FILE = "/etc/cron/crontabs/root"
-UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.0)"
+LOG_FILE = "/tmp/mizou_iptv.log"
+UA_LIST = [
+    "VLC/3.0.18 LibVLC/3.0.18",
+    "IPTVSmartersPro",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+]
 
 
 def default_config():
     return {
         "plugin": "MizouIPTVBouquet",
-        "version": "2.0.0",
+        "version": "2.0.1",
         "epg_bridge": "EPG Pro Mizou1984",
         "sources": [],
         "bouquet": {
@@ -74,6 +82,12 @@ def default_config():
             "enabled": True,
             "port": 8099,
         },
+        "auto_update": {
+            "owner": "mizouh1984",
+            "repo": "MizouIPTVBouquet",
+            "branch": "main",
+            "auto_check_on_start": False,
+        },
     }
 
 
@@ -86,7 +100,7 @@ def normalize_config(cfg):
     base = default_config()
     if not isinstance(cfg, dict):
         return base
-    for key in ("bouquet", "epg_pro_mizou1984", "picons", "schedule", "web_server"):
+    for key in ("bouquet", "epg_pro_mizou1984", "picons", "schedule", "web_server", "auto_update"):
         if isinstance(cfg.get(key), dict):
             base[key].update(cfg[key])
 
@@ -214,14 +228,97 @@ def sync_cron_job(cfg):
         return False
 
 
-def _fetch_text(url, timeout=20):
-    req = Request(url, headers={"User-Agent": UA})
-    resp = urlopen(req, timeout=timeout)
-    raw = resp.read()
+def _log(msg):
     try:
-        return raw.decode("utf-8", errors="ignore")
+        with io.open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(u"[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
     except Exception:
-        return str(raw)
+        pass
+
+
+def _normalize_http(url):
+    u = (url or "").strip().lstrip(u"\ufeff")
+    if not u:
+        return ""
+    if not re.match(r"^https?://", u, re.I):
+        u = "http://" + u
+    return u
+
+
+def _normalize_xtream_base(raw):
+    u = _normalize_http(raw)
+    if not u:
+        return ""
+    try:
+        p = urlparse(u)
+        path = re.sub(r"/(player_api\.php|get\.php|xmltv\.php|panel_api\.php)$", "", (p.path or "").rstrip("/"), flags=re.I)
+        return "%s://%s%s" % (p.scheme or "http", p.netloc, path.rstrip("/"))
+    except Exception:
+        u = re.sub(r"\?.*$", "", u)
+        u = re.sub(r"/(player_api\.php|get\.php|xmltv\.php|panel_api\.php)$", "", u.rstrip("/"), flags=re.I)
+        return u.rstrip("/")
+
+
+def _decompress_if_gzip(raw, content_encoding=""):
+    if not raw:
+        return raw
+    is_gz = ("gzip" in (content_encoding or "").lower()) or (len(raw) >= 2 and raw[0:2] == b"\x1f\x8b")
+    if is_gz:
+        try:
+            return gzip.GzipFile(fileobj=io.BytesIO(raw)).read()
+        except Exception:
+            pass
+    return raw
+
+
+def _decode_bytes(raw):
+    if not isinstance(raw, bytes):
+        return raw
+    try:
+        return raw.decode("utf-8-sig", errors="ignore")
+    except Exception:
+        try:
+            return raw.decode("latin-1", errors="ignore")
+        except Exception:
+            return str(raw)
+
+
+def _urlopen_compat(req, timeout=25):
+    try:
+        return urlopen(req, timeout=timeout)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "ssl" in msg or "certificate" in msg or "verify" in msg:
+            ctx = ssl._create_unverified_context()
+            return urlopen(req, timeout=timeout, context=ctx)
+        raise
+
+
+def _fetch_text(url, timeout=25):
+    last_err = None
+    for ua in UA_LIST:
+        try:
+            req = Request(url, headers={
+                "User-Agent": ua,
+                "Accept": "*/*",
+                "Accept-Encoding": "gzip, identity",
+            })
+            resp = _urlopen_compat(req, timeout=timeout)
+            enc = ""
+            try:
+                enc = resp.headers.get("Content-Encoding", "") or ""
+            except Exception:
+                pass
+            raw = _decompress_if_gzip(resp.read(), enc)
+            text = _decode_bytes(raw)
+            if text and text.strip():
+                return text
+        except Exception as exc:
+            last_err = exc
+            continue
+    if last_err is not None:
+        raise last_err
+    return ""
 
 
 def _hash_sid(key, fallback):
@@ -241,73 +338,149 @@ def _build_ref(stype, key, order, ns_hex, onid_hex):
 
 
 def _extract_attr(header, attr, default=""):
-    m = re.search(r'%s="([^"]*)"' % attr, header, re.I)
+    m = re.search(r'%s\s*=\s*"([^"]*)"' % attr, header, re.I)
     if m:
         return m.group(1).strip()
-    m_single = re.search(r"%s='([^']*)'" % attr, header, re.I)
+    m_single = re.search(r"%s\s*=\s*'([^']*)'" % attr, header, re.I)
     if m_single:
         return m_single.group(1).strip()
+    m_unq = re.search(r"%s\s*=\s*([^\s,]+)" % attr, header, re.I)
+    if m_unq:
+        return m_unq.group(1).strip()
     return default
+
+
+def _is_stream_url(line):
+    return bool(re.match(r"^(https?|rtmp|rtsp|udp|mms)://", line, re.I))
 
 
 def _parse_m3u(text):
     channels = []
     xmltv_url = ""
     header = None
+    pending_group = ""
     order = 1
-    for raw in text.splitlines():
+    clean_text = (text or "").lstrip(u"\ufeff")
+    for raw in clean_text.splitlines():
         line = raw.strip()
         if not line:
             continue
-        if line.startswith("#EXTM3U"):
+        upper = line.upper()
+        if upper.startswith("#EXTM3U"):
             xmltv_url = _extract_attr(line, "url-tvg") or _extract_attr(line, "x-tvg-url")
             continue
-        if line.startswith("#EXTINF:"):
+        if upper.startswith("#EXTINF:"):
             header = line
+            continue
+        if upper.startswith("#EXTGRP:"):
+            pending_group = line[8:].strip()
             continue
         if line.startswith("#"):
             continue
-        if header and (line.startswith("http://") or line.startswith("https://")):
-            name = header.split(",", 1)[-1].strip() if "," in header else "Channel %d" % order
+        if _is_stream_url(line):
+            if header:
+                after_comma = header.rsplit(",", 1)[-1].strip() if "," in header else ""
+                tvg_name = _extract_attr(header, "tvg-name")
+                tvg_id = _extract_attr(header, "tvg-id")
+                name = after_comma or tvg_name or tvg_id or ("Channel %d" % order)
+                group = _extract_attr(header, "group-title") or pending_group or "General"
+                logo = _extract_attr(header, "tvg-logo")
+            else:
+                tail = line.split("/")[-1].split("?")[0]
+                name = tail if (tail and len(tail) <= 40) else ("Channel %d" % order)
+                group = pending_group or "General"
+                tvg_id = ""
+                logo = ""
             channels.append({
                 "name": name,
-                "group": _extract_attr(header, "group-title", "General") or "General",
+                "group": group,
                 "url": line,
-                "tvg_id": _extract_attr(header, "tvg-id"),
-                "logo": _extract_attr(header, "tvg-logo"),
+                "tvg_id": tvg_id,
+                "logo": logo,
                 "order": order,
             })
             order += 1
             header = None
+            pending_group = ""
     return channels, xmltv_url
 
 
 def _fetch_xtream(src):
-    base = (src.get("server") or "").strip().rstrip("/")
-    user = quote((src.get("username") or "").strip())
-    pwd = quote((src.get("password") or "").strip())
+    raw_server = (src.get("server") or "").strip()
+    raw_user = (src.get("username") or "").strip()
+    raw_pass = (src.get("password") or "").strip()
     out = src.get("output") or "ts"
+
+    # If user pasted a full M3U/get.php link into Server without user/pass
+    if ("get.php" in raw_server.lower() or raw_server.lower().endswith((".m3u", ".m3u8"))) and not raw_user:
+        m3u_text = _fetch_text(_normalize_http(raw_server))
+        return _parse_m3u(m3u_text)
+
+    base = _normalize_xtream_base(raw_server)
     if not base.startswith("http://") and not base.startswith("https://"):
         raise ValueError("Server URL must start with http:// or https://")
-    cats_raw = json.loads(_fetch_text("%s/player_api.php?username=%s&password=%s&action=get_live_categories" % (base, user, pwd)))
-    cat_map = {str(c.get("category_id")): c.get("category_name", "General") for c in cats_raw}
-    streams = json.loads(_fetch_text("%s/player_api.php?username=%s&password=%s&action=get_live_streams" % (base, user, pwd)))
+    user = quote(raw_user)
+    pwd = quote(raw_pass)
+
+    # Categories are optional: never abort channel loading if categories fail
+    cat_map = {}
+    try:
+        cats_text = _fetch_text("%s/player_api.php?username=%s&password=%s&action=get_live_categories" % (base, user, pwd), timeout=15)
+        cats_raw = json.loads(cats_text)
+        if isinstance(cats_raw, dict):
+            cats_raw = list(cats_raw.values())
+        if isinstance(cats_raw, list):
+            for c in cats_raw:
+                if isinstance(c, dict) and c.get("category_id") is not None:
+                    cat_map[str(c.get("category_id"))] = c.get("category_name") or "General"
+    except Exception as exc:
+        _log("categories optional fetch warning: %s" % exc)
+
     channels = []
-    order = 1
-    for s in streams:
-        sid = s.get("stream_id")
-        if not sid:
-            continue
-        channels.append({
-            "name": s.get("name") or "Channel %d" % order,
-            "group": cat_map.get(str(s.get("category_id")), "General"),
-            "url": "%s/live/%s/%s/%s.%s" % (base, user, pwd, sid, out),
-            "tvg_id": s.get("epg_channel_id") or "",
-            "logo": s.get("stream_icon") or "",
-            "order": order,
-        })
-        order += 1
     xmltv_url = "%s/xmltv.php?username=%s&password=%s" % (base, user, pwd)
+
+    try:
+        streams_text = _fetch_text("%s/player_api.php?username=%s&password=%s&action=get_live_streams" % (base, user, pwd), timeout=25)
+        streams = json.loads(streams_text)
+        if isinstance(streams, dict):
+            streams = list(streams.values())
+        if isinstance(streams, list):
+            order = 1
+            for s in streams:
+                if not isinstance(s, dict):
+                    continue
+                sid = s.get("stream_id")
+                if sid is None or str(sid) == "":
+                    continue
+                channels.append({
+                    "name": s.get("name") or "Channel %d" % order,
+                    "group": cat_map.get(str(s.get("category_id")), "General"),
+                    "url": "%s/live/%s/%s/%s.%s" % (base, user, pwd, sid, out),
+                    "tvg_id": s.get("epg_channel_id") or "",
+                    "logo": s.get("stream_icon") or "",
+                    "order": order,
+                })
+                order += 1
+    except Exception as exc:
+        _log("player_api streams warning, trying get.php fallback: %s" % exc)
+
+    # Automatic fallback to M3U get.php when player_api.php returns 0 or fails
+    if not channels:
+        try:
+            m3u_url = "%s/get.php?username=%s&password=%s&type=m3u_plus&output=%s" % (base, user, pwd, out)
+            m3u_text = _fetch_text(m3u_url, timeout=25)
+            fb_channels, fb_xmltv = _parse_m3u(m3u_text)
+            if fb_channels:
+                channels = fb_channels
+                if fb_xmltv:
+                    xmltv_url = fb_xmltv
+                _log("get.php fallback succeeded: %d channels" % len(channels))
+        except Exception as exc:
+            _log("get.php fallback failed: %s" % exc)
+
+    if not channels:
+        raise ValueError("0 channels found from Xtream server (tried player_api.php and get.php). Check credentials or /tmp/mizou_iptv.log")
+
     return channels, xmltv_url
 
 
@@ -344,14 +517,23 @@ def _update_single_source(src, cfg):
     if mode == "xtream":
         channels, detected_xmltv = _fetch_xtream(src)
     else:
-        m3u_url = (src.get("m3u_url") or "").strip()
-        if not m3u_url.startswith("http://") and not m3u_url.startswith("https://"):
-            raise ValueError("M3U URL must start with http:// or https://")
-        channels, detected_xmltv = _parse_m3u(_fetch_text(m3u_url))
+        m3u_url = _normalize_http(src.get("m3u_url") or "")
+        if not m3u_url:
+            raise ValueError("M3U URL is empty.")
+        raw_m3u = _fetch_text(m3u_url)
+        channels, detected_xmltv = _parse_m3u(raw_m3u)
+        if not channels:
+            _log("M3U returned 0 channels (bytes=%d)" % len(raw_m3u or ""))
+            raise ValueError("M3U downloaded (%d bytes) but 0 playable channels found. Check /tmp/mizou_iptv.log" % len(raw_m3u or ""))
 
     selected_cats = {c["name"]: c.get("display_name", c["name"]) for c in (src.get("selected_categories") or []) if isinstance(c, dict)}
     if selected_cats:
-        channels = [c for c in channels if c["group"] in selected_cats]
+        filtered = [c for c in channels if c["group"] in selected_cats]
+        # Never wipe all channels if server renamed categories
+        if filtered:
+            channels = filtered
+        else:
+            _log("Category filter matched 0 channels; keeping all %d channels." % len(channels))
 
     bq = cfg.get("bouquet", {})
     stype = str(bq.get("stream_type", "4097"))
