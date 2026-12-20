@@ -1,1 +1,554 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mizou IPTV Bouquet | محوّل IPTV و M3U لنظام Enigma2</title>
+  <meta name="description" content="بلوقن احترافي لأجهزة Enigma2 لتحويل سيرفرات Xtream Codes وروابط M3U إلى باقات .tv منظمة مع تحديث دوري تلقائي." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-soft: #0d1424;
+      --card: rgba(17, 25, 43, 0.72);
+      --border: rgba(99, 130, 200, 0.18);
+      --text: #eef2ff;
+      --muted: #94a3b8;
+      --primary: #3b82f6;
+      --primary-2: #06b6d4;
+      --accent: #10b981;
+      --danger: #ef4444;
+      --radius: 16px;
+    }
 
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+      background:
+        radial-gradient(900px 500px at 85% -10%, rgba(59,130,246,0.22), transparent 60%),
+        radial-gradient(700px 450px at 10% 10%, rgba(6,182,212,0.16), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      min-height: 100vh;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      width: min(1120px, 92%);
+      margin: 0 auto;
+    }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(14px);
+      background: rgba(7, 11, 20, 0.72);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 0;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.15rem;
+    }
+
+    .brand-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      font-weight: 800;
+      font-size: 1rem;
+      box-shadow: 0 8px 24px rgba(59, 130, 246, 0.35);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 0.95rem;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 11px 20px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+      font-family: inherit;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--primary), var(--primary-2));
+      color: #fff;
+      box-shadow: 0 10px 26px rgba(59, 130, 246, 0.3);
+    }
+
+    .btn-outline {
+      background: rgba(255,255,255,0.04);
+      border-color: var(--border);
+      color: var(--text);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 42px;
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(59,130,246,0.1);
+      color: #93c5fd;
+      font-size: 0.85rem;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px rgba(16,185,129,0.2);
+    }
+
+    h1 {
+      font-size: clamp(2rem, 4.5vw, 3.3rem);
+      line-height: 1.25;
+      font-weight: 800;
+      margin-bottom: 14px;
+      letter-spacing: -0.02em;
+    }
+
+    .gradient-text {
+      background: linear-gradient(90deg, #60a5fa, #22d3ee, #34d399);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero p {
+      color: var(--muted);
+      max-width: 680px;
+      margin: 0 auto 28px;
+      font-size: 1.08rem;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 34px;
+    }
+
+    /* Stats */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      backdrop-filter: blur(10px);
+    }
+
+    .stat-value {
+      font-size: 1.6rem;
+      font-weight: 800;
+      color: #fff;
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    .stat-label {
+      color: var(--muted);
+      font-size: 0.88rem;
+      margin-top: 2px;
+    }
+
+    /* Sections */
+    section { padding: 46px 0; }
+
+    .section-title {
+      font-size: 1.65rem;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    /* Install Box */
+    .install-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      backdrop-filter: blur(10px);
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .tab {
+      padding: 8px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      font-family: inherit;
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+
+    .tab.active {
+      background: rgba(59,130,246,0.18);
+      color: #fff;
+      border-color: rgba(59,130,246,0.5);
+    }
+
+    .code-wrap {
+      position: relative;
+      background: #050811;
+      border: 1px solid rgba(148,163,184,0.18);
+      border-radius: 12px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      direction: ltr;
+      text-align: left;
+    }
+
+    pre {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.9rem;
+      color: #7dd3fc;
+      white-space: pre-wrap;
+      word-break: break-all;
+      margin: 0;
+    }
+
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: rgba(30,41,59,0.9);
+      color: #e2e8f0;
+      font-family: 'Cairo', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover { background: var(--primary); border-color: var(--primary); }
+
+    /* Features Grid */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .card:hover {
+      border-color: rgba(59,130,246,0.5);
+      transform: translateY(-2px);
+    }
+
+    .icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      font-size: 1.35rem;
+      background: rgba(59,130,246,0.14);
+      border: 1px solid rgba(59,130,246,0.28);
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: 1.1rem;
+      margin-bottom: 6px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 26px 0;
+      margin-top: 30px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 640px) {
+      .nav-links { display: none; }
+      .hero { padding-top: 42px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="container nav">
+      <div class="brand">
+        <div class="brand-badge">M</div>
+        <span>Mizou IPTV Bouquet</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#install">التثبيت</a>
+        <a href="#features">المميزات</a>
+        <a href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases" target="_blank" rel="noopener">الإصدارات</a>
+        <a href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a class="btn btn-primary" id="header-dl" href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases/latest" target="_blank" rel="noopener">
+        تحميل آخر إصدار
+      </a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="pill">
+        <span class="dot"></span>
+        <span>متوافق مع صور Enigma2 (Python 2 &amp; Python 3)</span>
+      </div>
+      <h1>
+        حوّل سيرفرات <span class="gradient-text">IPTV و M3U</span><br />
+        إلى باقات منظمة داخل الرسيفر
+      </h1>
+      <p>
+        إضافة <strong>Mizou IPTV Bouquet</strong> من تطوير <strong>mizouh1984</strong> تتيح لك إدخال روابط M3U وحسابات Xtream Codes بسهولة وتحويلها مباشرة إلى باقات <code>.tv</code> مرتبة مع تحديث تلقائي ومستقر على أجهزة Enigma2.
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" id="btn-ipk" href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases/latest" target="_blank" rel="noopener">
+          ⬇️ تحميل ملف IPK
+        </a>
+        <a class="btn btn-outline" id="btn-deb" href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases/latest" target="_blank" rel="noopener">
+          📦 تحميل ملف DEB (DreamOS)
+        </a>
+        <a class="btn btn-outline" href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet" target="_blank" rel="noopener">
+          ⭐ عرض المستودع على GitHub
+        </a>
+      </div>
+
+      <div class="stats">
+        <div class="stat-card">
+          <div class="stat-value" id="stat-version">--</div>
+          <div class="stat-label">آخر إصدار منشور</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="stat-downloads">--</div>
+          <div class="stat-label">إجمالي التحميلات</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="stat-stars">--</div>
+          <div class="stat-label">نجوم GitHub</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="stat-updated">--</div>
+          <div class="stat-label">آخر تحديث</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <h2 class="section-title">التثبيت السريع عبر Telnet / SSH</h2>
+      <p class="section-sub">انسخ الأمر التالي وشغّله مباشرة في الطرفية لتثبيت البلوقن أو تحديثه لأحدث نسخة.</p>
+
+      <div class="install-card">
+        <div class="tabs">
+          <button class="tab active" onclick="switchTab('wget', this)">باستخدام wget (موصى به)</button>
+          <button class="tab" onclick="switchTab('curl', this)">باستخدام curl</button>
+        </div>
+
+        <div class="code-wrap">
+          <button class="copy-btn" onclick="copyCode()">نسخ الأمر</button>
+          <pre id="install-cmd">wget -q --no-check-certificate "https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main/installer.sh" -O - | /bin/sh</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2 class="section-title">أبرز مميزات الإضافة</h2>
+      <p class="section-sub">مصممة لتكون خفيفة، سريعة، ومستقرة على مختلف أجهزة وصور Enigma2.</p>
+
+      <div class="grid">
+        <div class="card">
+          <div class="icon">📺</div>
+          <h3>دعم Xtream Codes و M3U</h3>
+          <p>إدخال السيرفرات عبر Host/User/Pass أو روابط M3U المباشرة وتحويلها تلقائياً إلى باقات قنوات داخل الرسيفر.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🗂️</div>
+          <h3>تنظيم تلقائي للباقات</h3>
+          <p>إنشاء ملفات <code>.tv</code> مرتبة وتحديث ملف <code>bouquets.tv</code> وإعادة تحميل قائمة القنوات بدون إعادة تشغيل الرسيفر.</p>
+        </div>
+        <div class="card">
+          <div class="icon">🔄</div>
+          <h3>تحديث مباشر وسهل</h3>
+          <p>إمكانية تحديث الإضافة والباقات بسهولة مع دعم التثبيت المباشر عبر سكربت <code>installer.sh</code>.</p>
+        </div>
+        <div class="card">
+          <div class="icon">⚡</div>
+          <h3>خفيفة ومتوافقة</h3>
+          <p>تعمل بسلاسة على صور OpenATV، OpenPLi، EGAMI، وDreamOS مع دعم كامل لحزم <code>.ipk</code> و <code>.deb</code>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© <span id="year"></span> <strong>Mizou IPTV Bouquet</strong> — تطوير <strong>mizouh1984</strong></div>
+      <div>
+        <a href="https://github.com/mizouh1984/Mizou-IPTV-Bouquet" target="_blank" rel="noopener">GitHub Repository</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const REPO = 'mizouh1984/Mizou-IPTV-Bouquet';
+    const COMMANDS = {
+      wget: 'wget -q --no-check-certificate "https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main/installer.sh" -O - | /bin/sh',
+      curl: 'curl -sSLk "https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main/installer.sh" | /bin/sh'
+    };
+
+    document.getElementById('year').textContent = new Date().getFullYear();
+
+    function switchTab(type, btn) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('install-cmd').textContent = COMMANDS[type];
+    }
+
+    function copyCode() {
+      const text = document.getElementById('install-cmd').textContent;
+      const btn = document.querySelector('.copy-btn');
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'تم النسخ ✓';
+        setTimeout(() => btn.textContent = 'نسخ الأمر', 1800);
+      });
+    }
+
+    async function loadGitHubStats() {
+      try {
+        const [repoRes, relRes] = await Promise.all([
+          fetch(`https://api.github.com/repos/${REPO}`),
+          fetch(`https://api.github.com/repos/${REPO}/releases`)
+        ]);
+
+        if (repoRes.ok) {
+          const repo = await repoRes.json();
+          document.getElementById('stat-stars').textContent = repo.stargazers_count ?? 0;
+        }
+
+        if (relRes.ok) {
+          const releases = await relRes.json();
+          if (Array.isArray(releases) && releases.length > 0) {
+            const latest = releases[0];
+            document.getElementById('stat-version').textContent = latest.tag_name || 'v1.0.0';
+            if (latest.published_at) {
+              document.getElementById('stat-updated').textContent = latest.published_at.slice(0, 10);
+            }
+
+            let totalDownloads = 0;
+            releases.forEach(r => {
+              (r.assets || []).forEach(a => totalDownloads += (a.download_count || 0));
+            });
+            document.getElementById('stat-downloads').textContent = totalDownloads.toLocaleString();
+
+            const ipk = (latest.assets || []).find(a => a.name.endsWith('.ipk'));
+            const deb = (latest.assets || []).find(a => a.name.endsWith('.deb'));
+            if (ipk) {
+              document.getElementById('btn-ipk').href = ipk.browser_download_url;
+              document.getElementById('header-dl').href = ipk.browser_download_url;
+            }
+            if (deb) {
+              document.getElementById('btn-deb').href = deb.browser_download_url;
+            }
+          } else {
+            document.getElementById('stat-version').textContent = 'قريباً';
+            document.getElementById('stat-downloads').textContent = '0';
+            document.getElementById('stat-updated').textContent = '-';
+          }
+        }
+      } catch (e) {
+        console.warn('GitHub API error:', e);
+      }
+    }
+
+    loadGitHubStats();
+  </script>
+</body>
+</html>
