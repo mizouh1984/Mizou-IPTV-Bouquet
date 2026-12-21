@@ -86,7 +86,7 @@ def default_config():
         },
         "auto_update": {
             "owner": "mizouh1984",
-            "repo": "MizouIPTVBouquet",
+            "repo": "Mizou-IPTV-Bouquet",
             "branch": "main",
             "auto_check_on_start": True,
         },
@@ -111,7 +111,7 @@ def normalize_config(cfg):
     if str(upd.get("owner") or "").strip().lower() == "mizou1984":
         upd["owner"] = "mizouh1984"
     if str(upd.get("repo") or "").strip().lower() in ("mizou-iptv-bouquet", "mizouiptvbouquet"):
-        upd["repo"] = "MizouIPTVBouquet"
+        upd["repo"] = "Mizou-IPTV-Bouquet"
     if not str(upd.get("branch") or "").strip():
         upd["branch"] = "main"
 

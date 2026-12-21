@@ -10,6 +10,8 @@ Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.5)
 from __future__ import print_function
 import os
 import threading
+import time
+import traceback
 
 from Plugins.Plugin import PluginDescriptor
 from Screens.Screen import Screen
@@ -119,6 +121,52 @@ def _fmt_num(val):
         return "{:,}".format(int(val or 0))
     except Exception:
         return str(val or 0)
+
+
+def _log_crash(label):
+    try:
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open("/tmp/mizou_iptv.log", "ab") as f:
+            msg = "[%s] [ui-error] %s\n%s\n" % (ts, label, traceback.format_exc())
+            f.write(msg.encode("utf-8", errors="ignore") if hasattr(msg, "encode") else msg)
+    except Exception:
+        pass
+
+
+def _safe_str(val, fallback=""):
+    if val is None:
+        return fallback
+    try:
+        if isinstance(val, bytes):
+            return val.decode("utf-8", errors="ignore")
+        return str(val)
+    except Exception:
+        try:
+            return val.encode("utf-8", errors="ignore")
+        except Exception:
+            return fallback
+
+
+def _safe_choice(val, choices, fallback):
+    valid = [c[0] for c in choices]
+    s = _safe_str(val, fallback).strip()
+    return s if s in valid else fallback
+
+
+def _safe_int(val, fallback, lo=1024, hi=65535):
+    try:
+        n = int(str(val).strip())
+        if lo <= n <= hi:
+            return n
+    except Exception:
+        pass
+    return fallback
+
+
+def _safe_section(cfg, key):
+    if isinstance(cfg, dict) and isinstance(cfg.get(key), dict):
+        return cfg[key]
+    return {}
 
 
 class _MainThreadJobRunner(object):
@@ -310,27 +358,27 @@ class _ServerCardList(MenuList):
 
 class MizouIPTVAddScreen(ConfigListScreen, Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVAddScreen" position="center,center" size="1560,760" title="Add Server / Playlist — Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
-      <eLabel position="0,0" size="1560,108" backgroundColor="#101925" zPosition="-1" />
-      <eLabel position="0,108" size="1560,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="32,18" size="180,72" alphatest="blend" scale="1" />
-      <widget name="title" position="232,20" size="1280,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
-      <widget name="subtitle" position="232,62" size="1280,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
-      <widget name="config" position="44,136" size="1472,460" itemHeight="58" font="Regular;25" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
-      <eLabel position="44,616" size="1472,1" backgroundColor="#1f2e40" />
-      <widget name="hint" position="44,628" size="1472,38" font="Regular;22" foregroundColor="#94a3b8" transparent="1" />
-      <widget source="key_red" render="Label" position="44,680" size="300,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
-      <widget source="key_green" render="Label" position="374,680" size="600,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
-      <widget source="key_yellow" render="Label" position="1004,680" size="512,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+    <screen name="MizouIPTVAddScreen" position="center,center" size="1560,768" title="Add Server / Playlist - Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1560,116" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,116" size="1560,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="32,18" size="200,80" alphatest="blend" />
+      <widget name="title" position="252,22" size="1260,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="252,66" size="1260,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="44,144" size="1472,460" itemHeight="58" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <eLabel position="44,624" size="1472,1" backgroundColor="#1f2e40" />
+      <widget name="hint" position="44,636" size="1472,38" font="Regular;22" foregroundColor="#94a3b8" transparent="1" />
+      <widget source="key_red" render="Label" position="44,688" size="300,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="374,688" size="600,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="1004,688" size="512,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVAddScreen" position="center,center" size="1040,560" title="Add Server / Playlist — Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVAddScreen" position="center,center" size="1040,560" title="Add Server / Playlist - Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1040,76" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,76" size="1040,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="20,12" size="130,52" alphatest="blend" scale="1" />
-      <widget name="title" position="166,12" size="840,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
-      <widget name="subtitle" position="166,44" size="840,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="logo" position="20,18" size="100,40" alphatest="blend" />
+      <widget name="title" position="138,12" size="868,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="138,44" size="868,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
       <widget name="config" position="28,94" size="984,344" itemHeight="44" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
       <widget name="hint" position="28,448" size="984,32" font="Regular;17" foregroundColor="#94a3b8" transparent="1" />
       <widget source="key_red" render="Label" position="28,494" size="210,46" font="Regular;19" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
@@ -343,34 +391,36 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
         self._fhd = _is_fhd()
         self.skin = self._SKIN_FHD if self._fhd else self._SKIN_HD
         Screen.__init__(self, session)
-        self.existing = existing or {}
+        self.existing = existing if isinstance(existing, dict) else {}
         self._job = _MainThreadJobRunner()
-        self.cfg_name = ConfigText(default=str(self.existing.get("name") or "My IPTV"), fixed_size=False)
+        mode_choices = [("xtream", "Xtream Codes (Server / User / Pass)"), ("m3u_url", "M3U / M3U8 URL")]
+        out_choices = [("ts", "MPEG-TS (.ts)"), ("m3u8", "HLS (.m3u8)")]
+        self.cfg_name = ConfigText(default=_safe_str(self.existing.get("name"), "My IPTV"), fixed_size=False)
         self.cfg_mode = ConfigSelection(
-            default=str(self.existing.get("mode") or "xtream"),
-            choices=[("xtream", "Xtream Codes (Server / User / Pass)"), ("m3u_url", "M3U / M3U8 URL")],
+            default=_safe_choice(self.existing.get("mode"), mode_choices, "xtream"),
+            choices=mode_choices,
         )
         # Stacked fields: Server/Host -> Username -> Password
-        self.cfg_server = ConfigText(default=str(self.existing.get("server") or "http://"), fixed_size=False)
-        self.cfg_user = ConfigText(default=str(self.existing.get("username") or ""), fixed_size=False)
-        self.cfg_pass = ConfigPassword(default=str(self.existing.get("password") or ""))
+        self.cfg_server = ConfigText(default=_safe_str(self.existing.get("server"), "http://"), fixed_size=False)
+        self.cfg_user = ConfigText(default=_safe_str(self.existing.get("username"), ""), fixed_size=False)
+        self.cfg_pass = ConfigPassword(default=_safe_str(self.existing.get("password"), ""))
         self.cfg_output = ConfigSelection(
-            default=str(self.existing.get("output") or "ts"),
-            choices=[("ts", "MPEG-TS (.ts)"), ("m3u8", "HLS (.m3u8)")],
+            default=_safe_choice(self.existing.get("output"), out_choices, "ts"),
+            choices=out_choices,
         )
-        self.cfg_m3u = ConfigText(default=str(self.existing.get("m3u_url") or "http://"), fixed_size=False)
+        self.cfg_m3u = ConfigText(default=_safe_str(self.existing.get("m3u_url"), "http://"), fixed_size=False)
 
         self.list = []
         ConfigListScreen.__init__(self, self.list, session=session, on_change=self._rebuild)
         self["logo"] = Pixmap()
         is_edit = bool(self.existing.get("id"))
         self["title"] = Label("Edit Server / Bouquet" if is_edit else "Add New Server / Playlist")
-        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  ·  Enter Server URL, Username & Password or M3U URL" % get_current_version())
+        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  -  Server URL, Username & Password or M3U URL" % get_current_version())
         self["hint"] = Label("Press Green (Download Channels) to save & fetch channels immediately.")
         self["key_red"] = StaticText("Cancel")
         self["key_green"] = StaticText("Download Channels")
         self["key_yellow"] = StaticText("Save Only")
-        self["actions"] = ActionMap(["ColorActions", "SetupActions", "CancelActions"], {
+        self["actions"] = ActionMap(["ColorActions", "SetupActions", "OkCancelActions"], {
             "cancel": self._cancel,
             "red": self._cancel,
             "green": self.saveAndUpdate,
@@ -385,21 +435,25 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
         self.close()
 
     def _rebuild(self):
-        entries = [
-            getConfigListEntry("Bouquet Name (اسم الباقة)", self.cfg_name),
-            getConfigListEntry("Source Type (النوع)", self.cfg_mode),
-        ]
-        if self.cfg_mode.value == "xtream":
-            entries.extend([
-                getConfigListEntry("Server URL / Host (السيرفر والهوست)", self.cfg_server),
-                getConfigListEntry("Username (اسم المستخدم)", self.cfg_user),
-                getConfigListEntry("Password (كلمة المرور)", self.cfg_pass),
-                getConfigListEntry("Stream Output (صيغة البث)", self.cfg_output),
-            ])
-        else:
-            entries.append(getConfigListEntry("M3U / M3U8 URL (رابط القائمة)", self.cfg_m3u))
-        self["config"].list = entries
-        self["config"].setList(entries)
+        try:
+            entries = [
+                getConfigListEntry("Bouquet Name (اسم الباقة)", self.cfg_name),
+                getConfigListEntry("Source Type (النوع)", self.cfg_mode),
+            ]
+            if self.cfg_mode.value == "xtream":
+                entries.extend([
+                    getConfigListEntry("Server URL / Host (السيرفر والهوست)", self.cfg_server),
+                    getConfigListEntry("Username (اسم المستخدم)", self.cfg_user),
+                    getConfigListEntry("Password (كلمة المرور)", self.cfg_pass),
+                    getConfigListEntry("Stream Output (صيغة البث)", self.cfg_output),
+                ])
+            else:
+                entries.append(getConfigListEntry("M3U / M3U8 URL (رابط القائمة)", self.cfg_m3u))
+            if "config" in self:
+                self["config"].list = entries
+                self["config"].setList(entries)
+        except Exception:
+            _log_crash("MizouIPTVAddScreen._rebuild")
 
     def _collect(self):
         name = self.cfg_name.value.strip() or "My IPTV"
@@ -448,25 +502,25 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,860" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
-      <eLabel position="0,0" size="1600,108" backgroundColor="#101925" zPosition="-1" />
-      <eLabel position="0,108" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="32,18" size="180,72" alphatest="blend" scale="1" />
-      <widget name="title" position="232,20" size="1320,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
-      <widget name="subtitle" position="232,62" size="1320,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
-      <widget name="config" position="44,132" size="1512,626" itemHeight="50" font="Regular;23" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
-      <widget source="key_red" render="Label" position="44,780" size="320,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
-      <widget source="key_green" render="Label" position="394,780" size="560,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
-      <widget source="key_yellow" render="Label" position="984,780" size="572,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1600,116" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,116" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="32,18" size="200,80" alphatest="blend" />
+      <widget name="title" position="252,22" size="1300,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="252,66" size="1300,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="44,140" size="1512,626" itemHeight="50" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <widget source="key_red" render="Label" position="44,788" size="320,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="394,788" size="560,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="984,788" size="572,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1060,76" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,76" size="1060,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="20,12" size="130,52" alphatest="blend" scale="1" />
-      <widget name="title" position="166,12" size="860,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
-      <widget name="subtitle" position="166,44" size="860,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="logo" position="20,18" size="100,40" alphatest="blend" />
+      <widget name="title" position="138,12" size="888,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="138,44" size="888,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
       <widget name="config" position="28,92" size="1004,428" itemHeight="38" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
       <widget source="key_red" render="Label" position="28,536" size="220,46" font="Regular;19" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
       <widget source="key_green" render="Label" position="264,536" size="370,46" font="Regular;19" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
@@ -480,38 +534,43 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         Screen.__init__(self, session)
         self._job = _MainThreadJobRunner()
         cfg = load_config()
-        bq = cfg["bouquet"]
-        epg = cfg["epg_pro_mizou1984"]
-        pic = cfg["picons"]
-        sch = cfg["schedule"]
-        web = cfg["web_server"]
+        bq = _safe_section(cfg, "bouquet")
+        epg = _safe_section(cfg, "epg_pro_mizou1984")
+        pic = _safe_section(cfg, "picons")
+        sch = _safe_section(cfg, "schedule")
+        web = _safe_section(cfg, "web_server")
+        upd = _safe_section(cfg, "auto_update")
 
-        self.c_stype = ConfigSelection(default=str(bq.get("stream_type", "4097")), choices=[
-            ("4097", "4097 — GStreamer"), ("5002", "5002 — Exteplayer3"),
-            ("5001", "5001 — GSTPlayer"), ("1", "1 — DVB"),
-        ])
-        self.c_layout = ConfigSelection(default=str(bq.get("layout", "single_marked")), choices=[
+        stype_choices = [
+            ("4097", "4097 - GStreamer"), ("5002", "5002 - Exteplayer3"),
+            ("5001", "5001 - GSTPlayer"), ("1", "1 - DVB"),
+        ]
+        layout_choices = [
             ("single_marked", "Single Bouquet with Group Markers"),
             ("per_category", "Separate Bouquet per Category"),
-        ])
-        self.c_cron_on = ConfigYesNo(default=bool(sch.get("enabled", True)))
-        self.c_interval = ConfigSelection(default=str(sch.get("interval", "24h")), choices=[
+        ]
+        interval_choices = [
             ("6h", "Every 6 hours"), ("12h", "Every 12 hours"),
             ("24h", "Daily (04:30)"), ("weekly", "Weekly"),
-        ])
-        self.c_boot = ConfigYesNo(default=bool(sch.get("update_on_boot", False)))
-        self.c_epg_on = ConfigYesNo(default=bool(epg.get("enabled", True)))
-        self.c_epg_dir = ConfigText(default=str(epg.get("data_dir", "/etc/enigma2/epgpro")), fixed_size=False)
-        self.c_epg_trig = ConfigYesNo(default=bool(epg.get("auto_trigger_after_update", True)))
-        self.c_pic_on = ConfigYesNo(default=bool(pic.get("enabled", True)))
-        self.c_pic_dir = ConfigText(default=str(pic.get("target_path", "/usr/share/enigma2/picon")), fixed_size=False)
-        self.c_pic_name = ConfigSelection(default=str(pic.get("naming", "service_ref")), choices=[
+        ]
+        pic_name_choices = [
             ("service_ref", "Service Reference (4097_0_1_...)"),
             ("snp", "Channel Name (SNP)"),
-        ])
+        ]
+
+        self.c_stype = ConfigSelection(default=_safe_choice(bq.get("stream_type"), stype_choices, "4097"), choices=stype_choices)
+        self.c_layout = ConfigSelection(default=_safe_choice(bq.get("layout"), layout_choices, "single_marked"), choices=layout_choices)
+        self.c_cron_on = ConfigYesNo(default=bool(sch.get("enabled", True)))
+        self.c_interval = ConfigSelection(default=_safe_choice(sch.get("interval"), interval_choices, "24h"), choices=interval_choices)
+        self.c_boot = ConfigYesNo(default=bool(sch.get("update_on_boot", False)))
+        self.c_epg_on = ConfigYesNo(default=bool(epg.get("enabled", True)))
+        self.c_epg_dir = ConfigText(default=_safe_str(epg.get("data_dir"), "/etc/enigma2/epgpro"), fixed_size=False)
+        self.c_epg_trig = ConfigYesNo(default=bool(epg.get("auto_trigger_after_update", True)))
+        self.c_pic_on = ConfigYesNo(default=bool(pic.get("enabled", True)))
+        self.c_pic_dir = ConfigText(default=_safe_str(pic.get("target_path"), "/usr/share/enigma2/picon"), fixed_size=False)
+        self.c_pic_name = ConfigSelection(default=_safe_choice(pic.get("naming"), pic_name_choices, "service_ref"), choices=pic_name_choices)
         self.c_web_auto = ConfigYesNo(default=bool(web.get("enabled", True)))
-        self.c_web_port = ConfigInteger(default=int(web.get("port", 8099)), limits=(1024, 65535))
-        upd = cfg.get("auto_update", {})
+        self.c_web_port = ConfigInteger(default=_safe_int(web.get("port"), 8099, 1024, 65535), limits=(1024, 65535))
         self.c_upd_check = ConfigYesNo(default=bool(upd.get("auto_check_on_start", True)))
 
         entries = [
@@ -528,16 +587,17 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             getConfigListEntry("Picon Naming Mode", self.c_pic_name),
             getConfigListEntry("Start PC Web Panel Automatically", self.c_web_auto),
             getConfigListEntry("PC Web Panel Port", self.c_web_port),
-            getConfigListEntry("Notify Plugin Update on Start (إشعار التحديث عند الفتح)", self.c_upd_check),
+            getConfigListEntry("Notify Plugin Update on Start", self.c_upd_check),
         ]
+        self.list = entries
         ConfigListScreen.__init__(self, entries, session=session)
         self["logo"] = Pixmap()
         self["title"] = Label("Plugin Settings (MENU)")
-        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  ·  EPG Pro Mizou1984 · Picons · Cron · Auto-Update" % get_current_version())
+        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  -  EPG Pro Mizou1984 | Picons | Cron | Auto-Update" % get_current_version())
         self["key_red"] = StaticText("Cancel")
         self["key_green"] = StaticText("Save Settings")
         self["key_yellow"] = StaticText("Auto-Update Plugin")
-        self["actions"] = ActionMap(["ColorActions", "SetupActions", "CancelActions"], {
+        self["actions"] = ActionMap(["ColorActions", "SetupActions", "OkCancelActions"], {
             "cancel": self._cancel,
             "red": self._cancel,
             "green": self.save,
@@ -601,25 +661,29 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             self.session.open(MessageBox, "Another task is still running. Please wait.", MessageBox.TYPE_INFO, timeout=4)
 
     def save(self):
-        cfg = load_config()
-        cfg["bouquet"]["stream_type"] = self.c_stype.value
-        cfg["bouquet"]["layout"] = self.c_layout.value
-        cfg["schedule"]["enabled"] = self.c_cron_on.value
-        cfg["schedule"]["interval"] = self.c_interval.value
-        cfg["schedule"]["update_on_boot"] = self.c_boot.value
-        cfg["epg_pro_mizou1984"]["enabled"] = self.c_epg_on.value
-        cfg["epg_pro_mizou1984"]["data_dir"] = self.c_epg_dir.value.strip()
-        cfg["epg_pro_mizou1984"]["auto_trigger_after_update"] = self.c_epg_trig.value
-        cfg["picons"]["enabled"] = self.c_pic_on.value
-        cfg["picons"]["target_path"] = self.c_pic_dir.value.strip()
-        cfg["picons"]["naming"] = self.c_pic_name.value
-        cfg["web_server"]["enabled"] = self.c_web_auto.value
-        cfg["web_server"]["port"] = self.c_web_port.value
-        cfg["auto_update"]["auto_check_on_start"] = self.c_upd_check.value
-        save_config(cfg)
-        sync_cron_job(cfg)
-        self._job.stop()
-        self.session.openWithCallback(lambda *_: self.close(), MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
+        try:
+            cfg = load_config()
+            cfg.setdefault("bouquet", {})["stream_type"] = self.c_stype.value
+            cfg["bouquet"]["layout"] = self.c_layout.value
+            cfg.setdefault("schedule", {})["enabled"] = self.c_cron_on.value
+            cfg["schedule"]["interval"] = self.c_interval.value
+            cfg["schedule"]["update_on_boot"] = self.c_boot.value
+            cfg.setdefault("epg_pro_mizou1984", {})["enabled"] = self.c_epg_on.value
+            cfg["epg_pro_mizou1984"]["data_dir"] = _safe_str(self.c_epg_dir.value, "/etc/enigma2/epgpro").strip()
+            cfg["epg_pro_mizou1984"]["auto_trigger_after_update"] = self.c_epg_trig.value
+            cfg.setdefault("picons", {})["enabled"] = self.c_pic_on.value
+            cfg["picons"]["target_path"] = _safe_str(self.c_pic_dir.value, "/usr/share/enigma2/picon").strip()
+            cfg["picons"]["naming"] = self.c_pic_name.value
+            cfg.setdefault("web_server", {})["enabled"] = self.c_web_auto.value
+            cfg["web_server"]["port"] = self.c_web_port.value
+            cfg.setdefault("auto_update", {})["auto_check_on_start"] = self.c_upd_check.value
+            save_config(cfg)
+            sync_cron_job(cfg)
+            self._job.stop()
+            self.session.openWithCallback(lambda *_: self.close(), MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
+        except Exception as exc:
+            _log_crash("MizouIPTVSettingsScreen.save")
+            self.session.open(MessageBox, "Could not save settings: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=10)
 
 
 class MizouIPTVBouquetScreen(Screen):
@@ -627,7 +691,7 @@ class MizouIPTVBouquetScreen(Screen):
     <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1720,118" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,118" size="1720,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="32,19" size="200,80" alphatest="blend" scale="1" />
+      <widget name="logo" position="32,19" size="200,80" alphatest="blend" />
       <widget name="title" position="254,20" size="840,44" font="Regular;34" foregroundColor="#f8fafc" transparent="1" />
       <widget name="header" position="254,68" size="1020,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
       <widget name="shortcuts" position="1120,26" size="564,34" font="Regular;20" halign="right" foregroundColor="#94a3b8" transparent="1" />
@@ -649,9 +713,9 @@ class MizouIPTVBouquetScreen(Screen):
     <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1140,80" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,80" size="1140,2" backgroundColor="#1e3a5f" zPosition="1" />
-      <widget name="logo" position="24,14" size="130,52" alphatest="blend" scale="1" />
-      <widget name="title" position="170,12" size="540,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
-      <widget name="header" position="170,46" size="680,24" font="Regular;16" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="logo" position="24,20" size="100,40" alphatest="blend" />
+      <widget name="title" position="140,12" size="570,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="header" position="140,46" size="710,24" font="Regular;16" foregroundColor="#38bdf8" transparent="1" />
       <widget name="shortcuts" position="730,18" size="384,26" font="Regular;15" halign="right" foregroundColor="#94a3b8" transparent="1" />
       <eLabel position="28,94" size="1084,32" backgroundColor="#142030" zPosition="-1" />
       <eLabel position="48,94" size="490,32" text="SERVER / BOUQUET" font="Regular;14" valign="center" foregroundColor="#7d91a6" transparent="1" />
@@ -744,17 +808,29 @@ class MizouIPTVBouquetScreen(Screen):
         return self["bouquets"].getSelectedSource()
 
     def openAdd(self):
-        self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen)
+        try:
+            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen)
+        except Exception as exc:
+            _log_crash("openAdd")
+            self.session.open(MessageBox, "Could not open Add Server screen: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
 
     def openEdit(self):
         src = self._current()
         if not src:
             self.openAdd()
             return
-        self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen, src)
+        try:
+            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen, src)
+        except Exception as exc:
+            _log_crash("openEdit")
+            self.session.open(MessageBox, "Could not open Edit screen: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
 
     def openSettings(self):
-        self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVSettingsScreen)
+        try:
+            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVSettingsScreen)
+        except Exception as exc:
+            _log_crash("openSettings")
+            self.session.open(MessageBox, "Could not open Settings (MENU): %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
 
     def updateSelected(self):
         src = self._current()

@@ -2,8 +2,8 @@
 """
 Safe Auto-Updater for Mizou IPTV Bouquet (GitHub Raw HTTPS).
 Preserves /etc/enigma2/mizou_iptv_config.json and user bouquets.
-Includes legacy repo migration, CDN cache-busting, curl/wget fallback,
-Python syntax check before overwrite, and stale bytecode cleanup.
+Includes legacy repo migration, canonical fallback, CDN cache-busting,
+curl/wget fallback, Python syntax check before overwrite, and stale bytecode cleanup.
 Python 2/3 compatible.
 """
 from __future__ import print_function
@@ -22,9 +22,12 @@ except ImportError:
 from .converter import load_config, save_config
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+CANONICAL_OWNER = "mizouh1984"
+CANONICAL_REPO = "Mizou-IPTV-Bouquet"
+CANONICAL_BRANCH = "main"
 DEFAULT_VERSION = "2.0.5"
 DEFAULT_OWNER = "mizouh1984"
-DEFAULT_REPO = "MizouIPTVBouquet"
+DEFAULT_REPO = "Mizou-IPTV-Bouquet"
 DEFAULT_BRANCH = "main"
 PLUGIN_REL_BASE = "usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet"
 LOG_PATH = "/tmp/mizou_iptv.log"
@@ -57,13 +60,13 @@ def _safe_part(val, fallback):
 
 
 def _normalize_repo(owner, repo, branch):
-    ow = _safe_part(owner, DEFAULT_OWNER)
-    rp = _safe_part(repo, DEFAULT_REPO)
-    br = _safe_part(branch, DEFAULT_BRANCH)
+    ow = _safe_part(owner, CANONICAL_OWNER)
+    rp = _safe_part(repo, CANONICAL_REPO)
+    br = _safe_part(branch, CANONICAL_BRANCH)
     if ow.lower() == "mizou1984":
-        ow = DEFAULT_OWNER
+        ow = CANONICAL_OWNER
     if rp.lower() in ("mizou-iptv-bouquet", "mizouiptvbouquet"):
-        rp = DEFAULT_REPO
+        rp = CANONICAL_REPO
     return ow, rp, br
 
 
@@ -104,7 +107,7 @@ def _raw_base(cfg=None):
 
 def _default_raw_base():
     return "https://raw.githubusercontent.com/%s/%s/%s" % (
-        DEFAULT_OWNER, DEFAULT_REPO, DEFAULT_BRANCH
+        CANONICAL_OWNER, CANONICAL_REPO, CANONICAL_BRANCH
     )
 
 
@@ -193,18 +196,23 @@ def check_for_update(cfg=None):
     except Exception as first_exc:
         fallback_base = _default_raw_base()
         if base != fallback_base:
-            _log("Primary repo %s failed (%s); trying default %s" % (base, first_exc, fallback_base))
-            raw = _fetch_bytes(fallback_base + "/version.txt", timeout=12)
-            base = fallback_base
-            used_default = True
+            _log("Primary repo %s/version.txt failed (%s); trying canonical %s/version.txt" % (base, first_exc, fallback_base))
+            try:
+                raw = _fetch_bytes(fallback_base + "/version.txt", timeout=12)
+                base = fallback_base
+                used_default = True
+            except Exception as second_exc:
+                _log("Canonical repo %s/version.txt failed: %s" % (fallback_base, second_exc))
+                raise IOError("%s (%s)" % (second_exc, fallback_base))
         else:
-            raise
+            _log("Version check failed at %s/version.txt: %s" % (base, first_exc))
+            raise IOError("%s (%s)" % (first_exc, base))
     if used_default and isinstance(cfg, dict):
         try:
             cfg.setdefault("auto_update", {})
-            cfg["auto_update"]["owner"] = DEFAULT_OWNER
-            cfg["auto_update"]["repo"] = DEFAULT_REPO
-            cfg["auto_update"]["branch"] = DEFAULT_BRANCH
+            cfg["auto_update"]["owner"] = CANONICAL_OWNER
+            cfg["auto_update"]["repo"] = CANONICAL_REPO
+            cfg["auto_update"]["branch"] = CANONICAL_BRANCH
             save_config(cfg)
         except Exception:
             pass

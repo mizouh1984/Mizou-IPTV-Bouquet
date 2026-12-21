@@ -29,10 +29,10 @@
 ## التثبيت السريع عبر Telnet / SSH
 
 ```sh
-wget -qO- https://raw.githubusercontent.com/mizouh1984/MizouIPTVBouquet/main/installer.sh | sh
+wget -qO- https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main/installer.sh | sh
 ```
 
-أو تحميل ملف `.ipk` مباشرة من صفحة [Releases](https://github.com/mizouh1984/MizouIPTVBouquet/releases) وتثبيته عبر:
+أو تحميل ملف `.ipk` مباشرة من صفحة [Releases](https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases) وتثبيته عبر:
 
 ```sh
 opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.0.5_all.ipk
@@ -57,7 +57,7 @@ opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.0.5_all.ipk
 
 ## النشر والتحديث على GitHub
 
-1. ارفع محتويات هذا المجلد إلى مستودعك `https://github.com/mizouh1984/MizouIPTVBouquet`.
+1. ارفع محتويات هذا المجلد إلى مستودعك `https://github.com/mizouh1984/Mizou-IPTV-Bouquet`.
 2. لإنشاء نسخة `.ipk` تلقائياً عبر GitHub Actions، أنشئ Tag للإصدار:
    ```sh
    git tag v2.0.5

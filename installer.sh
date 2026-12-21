@@ -1,11 +1,11 @@
 #!/bin/sh
 # ==========================================================
 # Mizou IPTV Bouquet — Public GitHub Installer for Enigma2
-# Repository: https://github.com/mizouh1984/MizouIPTVBouquet
+# Repository: https://github.com/mizouh1984/Mizou-IPTV-Bouquet
 # ==========================================================
 set -e
 
-RAW_BASE="https://raw.githubusercontent.com/mizouh1984/MizouIPTVBouquet/main"
+RAW_BASE="https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main"
 PLUGIN_DIR="/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet"
 CONF_FILE="/etc/enigma2/mizou_iptv_config.json"
 

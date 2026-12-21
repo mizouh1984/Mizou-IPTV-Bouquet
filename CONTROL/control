@@ -4,5 +4,5 @@ Architecture: all
 Maintainer: Mizou1984
 Section: extra
 Priority: optional
-Homepage: https://github.com/mizouh1984/MizouIPTVBouquet
+Homepage: https://github.com/mizouh1984/Mizou-IPTV-Bouquet
 Description: Multi-bouquet IPTV converter & periodic updater with PC Web Entry, EPG Pro Mizou1984 bridge & auto picon downloader.
