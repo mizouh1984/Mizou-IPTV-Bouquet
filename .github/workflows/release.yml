@@ -2,6 +2,8 @@ name: Build & Release Enigma2 Plugin
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
@@ -16,6 +18,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Get version and package name
         id: meta
@@ -108,6 +112,7 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: "Mizou IPTV Bouquet ${{ steps.meta.outputs.tag_name }}"
           generate_release_notes: true
+          make_latest: "true"
           files: |
             dist/*.ipk
             dist/*.deb
