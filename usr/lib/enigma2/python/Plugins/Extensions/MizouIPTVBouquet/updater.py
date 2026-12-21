@@ -22,7 +22,7 @@ except ImportError:
 from .converter import load_config, save_config
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_VERSION = "2.0.2"
+DEFAULT_VERSION = "2.0.5"
 DEFAULT_OWNER = "mizouh1984"
 DEFAULT_REPO = "MizouIPTVBouquet"
 DEFAULT_BRANCH = "main"

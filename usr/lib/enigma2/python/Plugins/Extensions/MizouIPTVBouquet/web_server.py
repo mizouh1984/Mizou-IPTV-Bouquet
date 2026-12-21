@@ -60,26 +60,46 @@ def _render_page(message="", error=""):
     picon = cfg.get("picons", {})
     sched = cfg.get("schedule", {})
 
-    rows = []
+    cards = []
     for s in sources:
-        mode_lbl = "Xtream Codes" if s.get("mode") == "xtream" else "رابط M3U"
-        detail = _esc(s.get("server") or s.get("m3u_url") or "")
+        is_xt = s.get("mode") == "xtream"
+        mode_lbl = "XTREAM" if is_xt else "M3U"
+        badge_cls = "badge-xt" if is_xt else "badge-m3u"
+        raw_detail = str(s.get("server") or s.get("m3u_url") or "")
+        safe_host = raw_detail.split("?")[0][:64]
         user = _esc(s.get("username") or "-")
         sid = _esc(s.get("id") or "")
         sname = _esc(s.get("name") or sid)
-        cnt = _esc(s.get("channel_count") or 0)
+        cnt_num = int(s.get("channel_count") or 0)
+        cnt = _esc(cnt_num)
         upd = _esc(s.get("last_updated") or "لم يتم التحديث")
-        rows.append(
-            '<tr><td><strong>%s</strong><div class="sub">%s · %s قناة · %s</div></td>'
-            '<td dir="ltr" class="mono">%s</td><td dir="ltr" class="mono">%s</td>'
-            '<td class="actions">'
+        dot_cls = "dot-ok" if cnt_num > 0 else "dot-idle"
+        ch_cls = "ch-ok" if cnt_num > 0 else "ch-zero"
+        cards.append(
+            '<div class="srv-card %s">'
+            '<div class="srv-main">'
+            '<div class="srv-title"><span class="dot %s"></span><strong>%s</strong><span class="badge %s">%s</span></div>'
+            '<div class="srv-meta" dir="ltr">%s%s</div>'
+            '</div>'
+            '<div class="srv-stats">'
+            '<div class="ch-num %s">%s CH</div>'
+            '<div class="sub">%s</div>'
+            '</div>'
+            '<div class="srv-actions">'
             '<form method="post" action="/update" style="display:inline">'
-            '<input type="hidden" name="id" value="%s"><button class="btn-sm" style="background:#166534;border-color:#22c55e66">تحميل القنوات</button></form> '
+            '<input type="hidden" name="id" value="%s"><button class="btn-sm btn-load">تحميل القنوات</button></form> '
             '<form method="post" action="/delete" style="display:inline">'
             '<input type="hidden" name="id" value="%s"><button class="btn-sm btn-del">حذف</button></form>'
-            '</td></tr>' % (sname, mode_lbl, cnt, upd, detail, user, sid, sid)
+            '</div>'
+            '</div>' % (
+                "card-ok" if cnt_num > 0 else "card-idle",
+                dot_cls, sname, badge_cls, mode_lbl,
+                _esc(safe_host),
+                (" · " + user) if is_xt and s.get("username") else "",
+                ch_cls, cnt, upd, sid, sid,
+            )
         )
-    table_body = "".join(rows) if rows else '<tr><td colspan="4" class="empty">لا توجد باقات مضافة بعد — أضف أول سيرفر من النموذج أدناه.</td></tr>'
+    cards_html = "".join(cards) if cards else '<div class="empty">لا توجد سيرفرات مضافة بعد — أضف أول سيرفر أو قائمة من النموذج أدناه.</div>'
 
     notice_html = ""
     if message:
@@ -94,24 +114,38 @@ def _render_page(message="", error=""):
 <title>Mizou IPTV Bouquet — إدخال البيانات من الكمبيوتر</title>
 <style>
 body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Tahoma,sans-serif;background:#0b1117;color:#e6edf3;line-height:1.5}
-.wrap{max-width:980px;margin:0 auto;padding:24px 16px}
+.wrap{max-width:1020px;margin:0 auto;padding:24px 16px}
 h1{font-size:22px;margin:0 0 6px}h2{font-size:16px;margin:0 0 14px;color:#fff}
 .sub{color:#8ea3b8;font-size:12px}
-.card{background:#121a23;border:1px solid #212d3b;border-radius:8px;padding:18px;margin-top:16px}
+.card{background:#121a23;border:1px solid #212d3b;border-radius:10px;padding:18px;margin-top:16px}
 label{display:block;font-size:13px;color:#cbd5e1;margin:10px 0 4px}
 input,select{width:100%%;box-sizing:border-box;padding:10px 12px;border-radius:6px;border:1px solid #243242;background:#0b1117;color:#fff;font-size:14px}
 .mono{font-family:ui-monospace,monospace;font-size:12px}
 .btn{margin-top:14px;padding:10px 18px;border:0;border-radius:6px;background:#0ea5e9;color:#06131d;font-weight:600;cursor:pointer;font-size:14px}
-.btn-sm{padding:6px 10px;border:1px solid #2b3b4e;border-radius:5px;background:#1a2533;color:#fff;cursor:pointer;font-size:12px}
+.btn-sm{padding:7px 12px;border:1px solid #2b3b4e;border-radius:6px;background:#1a2533;color:#fff;cursor:pointer;font-size:12px;font-weight:600}
+.btn-load{background:#166534;border-color:#22c55e66}
 .btn-del{border-color:#7f1d1d;color:#fca5a5;background:#2a1215}
-table{width:100%%;border-collapse:collapse;font-size:13px}
-th,td{padding:10px 8px;border-bottom:1px solid #212d3b;text-align:right}
-.empty{text-align:center;color:#7d91a6;padding:20px}
+.srv-list{display:flex;flex-direction:column;gap:10px}
+.srv-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:8px;background:#0d1520;border:1px solid #223041;border-right:4px solid #f59e0b}
+.srv-card.card-ok{border-right-color:#22c55e}
+.srv-main{flex:1;min-width:220px}
+.srv-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;color:#fff}
+.srv-meta{font-family:ui-monospace,monospace;font-size:12px;color:#8ea3b8;margin-top:4px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:460px}
+.dot{width:8px;height:8px;border-radius:50%%;display:inline-block}
+.dot-ok{background:#22c55e}.dot-idle{background:#f59e0b}
+.badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;letter-spacing:.4px}
+.badge-xt{background:#0284c733;color:#7dd3fc;border:1px solid #0284c766}
+.badge-m3u{background:#0f766e33;color:#5eead4;border:1px solid #0f766e66}
+.srv-stats{min-width:130px;text-align:left}
+.ch-num{font-family:ui-monospace,monospace;font-size:14px;font-weight:700}
+.ch-ok{color:#4ade80}.ch-zero{color:#fbbf24}
+.srv-actions{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.empty{text-align:center;color:#7d91a6;padding:24px}
 .msg{padding:10px 14px;border-radius:6px;margin-top:14px;font-size:13px}
 .msg.ok{background:#14532d55;border:1px solid #22c55e66;color:#86efac}
 .msg.err{background:#7f1d1d55;border:1px solid #ef444466;color:#fca5a5}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:640px){.grid{grid-template-columns:1fr}}
+@media(max-width:640px){.grid{grid-template-columns:1fr}.srv-stats{text-align:right}}
 </style>
 <script>
 function toggleMode(v){
@@ -123,8 +157,8 @@ function toggleMode(v){
 <body><div class="wrap">
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
 <div>
-<h1>Mizou IPTV Bouquet <span class="sub mono">v2.0.2</span></h1>
-<div class="sub">واجهة إدخال السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
+<h1>Mizou IPTV Bouquet <span class="sub mono">v2.0.5</span></h1>
+<div class="sub">واجهة إدارة السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
 </div>
 <form method="post" action="/self-update">
 <button class="btn" style="margin-top:0;background:#16a34a;color:#fff" type="submit">تحديث تلقائي للبلوقن</button>
@@ -132,15 +166,14 @@ function toggleMode(v){
 </div>
 %s
 <div class="card">
-<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
-<h2 style="margin:0">الباقات المضافة حالياً</h2>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
+<h2 style="margin:0">السيرفرات والباقات المضافة (%d)</h2>
 <form method="post" action="/update" style="margin:0">
 <input type="hidden" name="id" value="">
 <button class="btn-sm" style="background:#0369a1;border-color:#38bdf866;padding:7px 14px" type="submit">تحميل كل القنوات الآن</button>
 </form>
 </div>
-<table><thead><tr><th>الباقة</th><th>السيرفر / الرابط</th><th>المستخدم</th><th>إجراء</th></tr></thead>
-<tbody>%s</tbody></table>
+<div class="srv-list">%s</div>
 </div>
 
 <div class="card">
@@ -203,7 +236,8 @@ function toggleMode(v){
 </div>
 </div></body></html>""" % (
         notice_html,
-        table_body,
+        len(sources),
+        cards_html,
         "selected" if str(bq.get("stream_type", "4097")) == "4097" else "",
         "selected" if str(bq.get("stream_type")) == "5002" else "",
         "selected" if str(bq.get("stream_type")) == "5001" else "",

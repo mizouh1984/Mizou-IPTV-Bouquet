@@ -1,4 +1,4 @@
 # -*- coding: utf-8 -*-
 # Mizou IPTV Bouquet - Enigma2 Plugin
 # Integrated with EPG Pro Mizou1984
-__version__ = "2.0.2"
+__version__ = "2.0.5"

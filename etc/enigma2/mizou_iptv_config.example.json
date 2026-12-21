@@ -1,6 +1,6 @@
 {
   "plugin": "MizouIPTVBouquet",
-  "version": "2.0.2",
+  "version": "2.0.5",
   "epg_bridge": "EPG Pro Mizou1984",
   "sources": [
     {

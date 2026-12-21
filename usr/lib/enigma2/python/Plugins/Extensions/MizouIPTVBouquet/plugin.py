@@ -1,19 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.2)
-- Opens directly to your Bouquets list
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.5)
+- Auto-detected Full HD (1920x1080) & HD (1280x720) skins
+- Redesigned card-style Server/Bouquet list with status bar, mode badge & host subtitle
+- Automatic update notification popup when opening the plugin
 - Green button: Add Server / Playlist (stacked Host -> Username -> Password)
-- Blue button: PC Web Config Panel (http://<BOX_IP>:8099)
-- MENU button: Full Settings (Stream Engine, Cron, EPG Pro Mizou1984, Picons, Auto-Update)
-- INFO button: Check & Apply Auto-Update from GitHub
+- Yellow / OK: Load Channels | 0: Edit | Blue: PC Web Entry | MENU: Settings | INFO: Update
 """
 from __future__ import print_function
+import os
+import threading
+
 from Plugins.Plugin import PluginDescriptor
 from Screens.Screen import Screen
 from Screens.MessageBox import MessageBox
 from Components.ActionMap import ActionMap
 from Components.Label import Label
 from Components.MenuList import MenuList
+from Components.Pixmap import Pixmap
 from Components.ConfigList import ConfigListScreen
 from Components.Sources.StaticText import StaticText
 from Components.config import (
@@ -25,7 +29,23 @@ from Components.config import (
     getConfigListEntry,
 )
 from enigma import eTimer
-import threading
+
+try:
+    from urllib.parse import urlparse
+except ImportError:
+    from urlparse import urlparse
+
+try:
+    from enigma import getDesktop
+except ImportError:
+    getDesktop = None
+
+try:
+    from enigma import eListboxPythonMultiContent, gFont, RT_HALIGN_LEFT, RT_HALIGN_RIGHT, RT_HALIGN_CENTER, RT_VALIGN_CENTER
+    from Components.MultiContent import MultiContentEntryText
+    _HAS_MULTICONTENT = True
+except ImportError:
+    _HAS_MULTICONTENT = False
 
 try:
     from Screens.Standby import TryQuitMainloop
@@ -46,7 +66,59 @@ from .converter import (
 from .web_server import start_web_server, get_web_server_url
 from .updater import check_for_update, apply_update, get_current_version
 
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 _AUTO_TIMER = None
+_UPDATE_PROMPTED_VERSION = None
+
+
+def _is_fhd():
+    try:
+        if getDesktop is not None:
+            return getDesktop(0).size().width() >= 1920
+    except Exception:
+        pass
+    return True
+
+
+def _load_logo(widget, fhd=True):
+    try:
+        names = ("plugin_fhd.png", "plugin.png") if fhd else ("plugin.png", "plugin_fhd.png")
+        for n in names:
+            p = os.path.join(PLUGIN_DIR, n)
+            if os.path.isfile(p) and widget is not None:
+                if widget.instance is not None:
+                    widget.instance.setPixmapFromFile(p)
+                return
+    except Exception:
+        pass
+
+
+def _format_host(src):
+    if not isinstance(src, dict):
+        return ""
+    raw = str(src.get("server") or src.get("m3u_url") or "").strip()
+    if not raw:
+        return "No server URL configured"
+    try:
+        parsed = urlparse(raw)
+        if parsed.scheme and parsed.netloc:
+            host = "%s://%s" % (parsed.scheme, parsed.netloc)
+            if src.get("mode") != "xtream" and parsed.path and parsed.path != "/":
+                path = parsed.path[:30]
+                if len(parsed.path) > 30:
+                    path += "..."
+                return host + path
+            return host
+    except Exception:
+        pass
+    return raw.split("?")[0][:46]
+
+
+def _fmt_num(val):
+    try:
+        return "{:,}".format(int(val or 0))
+    except Exception:
+        return str(val or 0)
 
 
 class _MainThreadJobRunner(object):
@@ -103,18 +175,173 @@ class _MainThreadJobRunner(object):
             self._on_error(payload)
 
 
+def _build_server_entry(src, fhd=True, alt=False):
+    if not _HAS_MULTICONTENT:
+        if src is None:
+            return ("No servers yet — Press Green (Add Server) or Blue (PC Web Entry)", None)
+        mode_tag = "XTREAM" if src.get("mode") == "xtream" else "M3U"
+        cnt = int(src.get("channel_count") or 0)
+        upd = src.get("last_updated") or "Not updated"
+        return ("%s  [%s | %s CH | %s]" % (src.get("name") or src.get("id"), mode_tag, _fmt_num(cnt), upd), src)
+
+    if fhd:
+        row_w, row_h = 1648, 96
+        bar_w = 8
+        name_x, name_w, name_y, name_h = 28, 760, 12, 40
+        host_x, host_w, host_y, host_h = 28, 760, 54, 30
+        badge_x, badge_w, badge_y, badge_h = 820, 150, 26, 44
+        ch_x, ch_w, ch_y, ch_h = 1010, 220, 18, 60
+        upd_x, upd_w, upd_y, upd_h = 1260, 360, 18, 60
+    else:
+        row_w, row_h = 1084, 72
+        bar_w = 6
+        name_x, name_w, name_y, name_h = 20, 490, 8, 30
+        host_x, host_w, host_y, host_h = 20, 490, 40, 24
+        badge_x, badge_w, badge_y, badge_h = 528, 112, 18, 36
+        ch_x, ch_w, ch_y, ch_h = 660, 150, 12, 48
+        upd_x, upd_w, upd_y, upd_h = 826, 238, 12, 48
+
+    bg_norm = 0x101925 if alt else 0x0d1520
+    bg_sel = 0x132b43
+
+    if src is None:
+        return [
+            None,
+            MultiContentEntryText(
+                pos=(0, 0), size=(row_w, row_h), font=0,
+                flags=RT_HALIGN_CENTER | RT_VALIGN_CENTER,
+                text="No servers yet — Press Green (Add Server) or Blue (PC Web Entry)",
+                color=0x94a3b8, color_sel=0xe2e8f0,
+                backcolor=bg_norm, backcolor_sel=bg_sel,
+            ),
+        ]
+
+    is_xt = src.get("mode") == "xtream"
+    mode_lbl = "XTREAM" if is_xt else "M3U"
+    cnt = int(src.get("channel_count") or 0)
+    upd = str(src.get("last_updated") or "Not updated")
+    name = str(src.get("name") or src.get("id") or "Bouquet")
+    host = _format_host(src)
+    has_ch = cnt > 0
+
+    bar_color = 0x22c55e if has_ch else 0xf59e0b
+    badge_bg = 0x0c4a6e if is_xt else 0x115e59
+    badge_fg = 0x7dd3fc if is_xt else 0x5eead4
+    ch_fg = 0x4ade80 if has_ch else 0xfbbf24
+
+    return [
+        src,
+        # Base card background
+        MultiContentEntryText(
+            pos=(0, 0), size=(row_w, row_h), font=1,
+            flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER, text="",
+            color=bg_norm, color_sel=bg_sel,
+            backcolor=bg_norm, backcolor_sel=bg_sel,
+        ),
+        # Left status accent bar (green = channels loaded, amber = 0 ch)
+        MultiContentEntryText(
+            pos=(0, 4), size=(bar_w, row_h - 8), font=1,
+            flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER, text="",
+            color=bar_color, color_sel=bar_color,
+            backcolor=bar_color, backcolor_sel=bar_color,
+        ),
+        # Server / Bouquet name
+        MultiContentEntryText(
+            pos=(name_x, name_y), size=(name_w, name_h), font=0,
+            flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER, text=name,
+            color=0xf8fafc, color_sel=0xffffff,
+            backcolor=bg_norm, backcolor_sel=bg_sel,
+        ),
+        # Safe host subtitle
+        MultiContentEntryText(
+            pos=(host_x, host_y), size=(host_w, host_h), font=1,
+            flags=RT_HALIGN_LEFT | RT_VALIGN_CENTER, text=host,
+            color=0x7d91a6, color_sel=0xbae6fd,
+            backcolor=bg_norm, backcolor_sel=bg_sel,
+        ),
+        # Mode badge (XTREAM / M3U)
+        MultiContentEntryText(
+            pos=(badge_x, badge_y), size=(badge_w, badge_h), font=2,
+            flags=RT_HALIGN_CENTER | RT_VALIGN_CENTER, text=mode_lbl,
+            color=badge_fg, color_sel=0xffffff,
+            backcolor=badge_bg, backcolor_sel=0x0284c7,
+        ),
+        # Channel count
+        MultiContentEntryText(
+            pos=(ch_x, ch_y), size=(ch_w, ch_h), font=0,
+            flags=RT_HALIGN_CENTER | RT_VALIGN_CENTER,
+            text="%s CH" % _fmt_num(cnt),
+            color=ch_fg, color_sel=ch_fg,
+            backcolor=bg_norm, backcolor_sel=bg_sel,
+        ),
+        # Last updated timestamp
+        MultiContentEntryText(
+            pos=(upd_x, upd_y), size=(upd_w, upd_h), font=1,
+            flags=RT_HALIGN_RIGHT | RT_VALIGN_CENTER, text=upd,
+            color=0x94a3b8, color_sel=0xe2e8f0,
+            backcolor=bg_norm, backcolor_sel=bg_sel,
+        ),
+    ]
+
+
+class _ServerCardList(MenuList):
+    def __init__(self, items, fhd=True):
+        if _HAS_MULTICONTENT:
+            MenuList.__init__(self, items, enableWrapAround=True, content=eListboxPythonMultiContent)
+            if fhd:
+                self.l.setFont(0, gFont("Regular", 28))
+                self.l.setFont(1, gFont("Regular", 21))
+                self.l.setFont(2, gFont("Regular", 19))
+                self.l.setItemHeight(96)
+            else:
+                self.l.setFont(0, gFont("Regular", 20))
+                self.l.setFont(1, gFont("Regular", 15))
+                self.l.setFont(2, gFont("Regular", 14))
+                self.l.setItemHeight(72)
+        else:
+            MenuList.__init__(self, items)
+
+    def getSelectedSource(self):
+        cur = self.getCurrent()
+        if _HAS_MULTICONTENT:
+            return cur[0] if isinstance(cur, (list, tuple)) and cur else None
+        return cur[1] if isinstance(cur, (list, tuple)) and len(cur) > 1 else None
+
+
 class MizouIPTVAddScreen(ConfigListScreen, Screen):
-    skin = """
-    <screen name="MizouIPTVAddScreen" position="center,center" size="820,480" title="Add Server / Playlist — Mizou IPTV Bouquet">
-      <widget name="config" position="30,30" size="760,320" itemHeight="40" scrollbarMode="showOnDemand" />
-      <widget name="hint" position="30,360" size="760,40" font="Regular;18" foregroundColor="#8ea3b8" />
-      <widget source="key_red" render="Label" position="30,415" size="160,44" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="210,415" size="330,44" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
-      <widget source="key_yellow" render="Label" position="560,415" size="230,44" font="Regular;20" halign="center" valign="center" backgroundColor="#a08500" />
+    _SKIN_FHD = """
+    <screen name="MizouIPTVAddScreen" position="center,center" size="1560,760" title="Add Server / Playlist — Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1560,108" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,108" size="1560,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="32,18" size="180,72" alphatest="blend" scale="1" />
+      <widget name="title" position="232,20" size="1280,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="232,62" size="1280,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="44,136" size="1472,460" itemHeight="58" font="Regular;25" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <eLabel position="44,616" size="1472,1" backgroundColor="#1f2e40" />
+      <widget name="hint" position="44,628" size="1472,38" font="Regular;22" foregroundColor="#94a3b8" transparent="1" />
+      <widget source="key_red" render="Label" position="44,680" size="300,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="374,680" size="600,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="1004,680" size="512,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+    </screen>
+    """
+    _SKIN_HD = """
+    <screen name="MizouIPTVAddScreen" position="center,center" size="1040,560" title="Add Server / Playlist — Mizou IPTV Bouquet" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1040,76" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,76" size="1040,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="20,12" size="130,52" alphatest="blend" scale="1" />
+      <widget name="title" position="166,12" size="840,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="166,44" size="840,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="28,94" size="984,344" itemHeight="44" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <widget name="hint" position="28,448" size="984,32" font="Regular;17" foregroundColor="#94a3b8" transparent="1" />
+      <widget source="key_red" render="Label" position="28,494" size="210,46" font="Regular;19" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="254,494" size="420,46" font="Regular;19" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="690,494" size="322,46" font="Regular;19" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
     </screen>
     """
 
     def __init__(self, session, existing=None):
+        self._fhd = _is_fhd()
+        self.skin = self._SKIN_FHD if self._fhd else self._SKIN_HD
         Screen.__init__(self, session)
         self.existing = existing or {}
         self._job = _MainThreadJobRunner()
@@ -135,6 +362,10 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
         self.list = []
         ConfigListScreen.__init__(self, self.list, session=session, on_change=self._rebuild)
+        self["logo"] = Pixmap()
+        is_edit = bool(self.existing.get("id"))
+        self["title"] = Label("Edit Server / Bouquet" if is_edit else "Add New Server / Playlist")
+        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  ·  Enter Server URL, Username & Password or M3U URL" % get_current_version())
         self["hint"] = Label("Press Green (Download Channels) to save & fetch channels immediately.")
         self["key_red"] = StaticText("Cancel")
         self["key_green"] = StaticText("Download Channels")
@@ -147,6 +378,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
             "yellow": self.saveOnly,
         }, -1)
         self._rebuild()
+        self.onLayoutFinish.append(lambda: _load_logo(self["logo"], self._fhd))
 
     def _cancel(self):
         self._job.stop()
@@ -197,8 +429,8 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
         def _done(res):
             reload_enigma2_bouquets()
-            msg = "Loaded %d channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
-                res["channels"], saved.get("name") or "bouquet"
+            msg = "Loaded %s channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
+                _fmt_num(res["channels"]), saved.get("name") or "bouquet"
             )
             self.session.openWithCallback(lambda *_: self.close(True), MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
 
@@ -215,16 +447,36 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
-    skin = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="840,540" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.2">
-      <widget name="config" position="30,30" size="780,410" itemHeight="38" scrollbarMode="showOnDemand" />
-      <widget source="key_red" render="Label" position="30,465" size="180,45" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="230,465" size="250,45" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
-      <widget source="key_yellow" render="Label" position="500,465" size="310,45" font="Regular;20" halign="center" valign="center" backgroundColor="#a08500" />
+    _SKIN_FHD = """
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,860" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1600,108" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,108" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="32,18" size="180,72" alphatest="blend" scale="1" />
+      <widget name="title" position="232,20" size="1320,40" font="Regular;32" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="232,62" size="1320,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="44,132" size="1512,626" itemHeight="50" font="Regular;23" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <widget source="key_red" render="Label" position="44,780" size="320,58" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="394,780" size="560,58" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="984,780" size="572,58" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+    </screen>
+    """
+    _SKIN_HD = """
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1060,76" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,76" size="1060,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="20,12" size="130,52" alphatest="blend" scale="1" />
+      <widget name="title" position="166,12" size="860,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="subtitle" position="166,44" size="860,24" font="Regular;17" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="config" position="28,92" size="1004,428" itemHeight="38" scrollbarMode="showOnDemand" backgroundColor="#0d1520" />
+      <widget source="key_red" render="Label" position="28,536" size="220,46" font="Regular;19" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="264,536" size="370,46" font="Regular;19" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="650,536" size="382,46" font="Regular;19" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
     </screen>
     """
 
     def __init__(self, session):
+        self._fhd = _is_fhd()
+        self.skin = self._SKIN_FHD if self._fhd else self._SKIN_HD
         Screen.__init__(self, session)
         self._job = _MainThreadJobRunner()
         cfg = load_config()
@@ -260,7 +512,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         self.c_web_auto = ConfigYesNo(default=bool(web.get("enabled", True)))
         self.c_web_port = ConfigInteger(default=int(web.get("port", 8099)), limits=(1024, 65535))
         upd = cfg.get("auto_update", {})
-        self.c_upd_check = ConfigYesNo(default=bool(upd.get("auto_check_on_start", False)))
+        self.c_upd_check = ConfigYesNo(default=bool(upd.get("auto_check_on_start", True)))
 
         entries = [
             getConfigListEntry("Stream Engine (مشغل البث)", self.c_stype),
@@ -276,9 +528,12 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             getConfigListEntry("Picon Naming Mode", self.c_pic_name),
             getConfigListEntry("Start PC Web Panel Automatically", self.c_web_auto),
             getConfigListEntry("PC Web Panel Port", self.c_web_port),
-            getConfigListEntry("Auto-Check Plugin Updates (فحص تحديث البلوقن)", self.c_upd_check),
+            getConfigListEntry("Notify Plugin Update on Start (إشعار التحديث عند الفتح)", self.c_upd_check),
         ]
         ConfigListScreen.__init__(self, entries, session=session)
+        self["logo"] = Pixmap()
+        self["title"] = Label("Plugin Settings (MENU)")
+        self["subtitle"] = Label("Mizou IPTV Bouquet v%s  ·  EPG Pro Mizou1984 · Picons · Cron · Auto-Update" % get_current_version())
         self["key_red"] = StaticText("Cancel")
         self["key_green"] = StaticText("Save Settings")
         self["key_yellow"] = StaticText("Auto-Update Plugin")
@@ -289,6 +544,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             "ok": self.save,
             "yellow": self.runAutoUpdate,
         }, -1)
+        self.onLayoutFinish.append(lambda: _load_logo(self["logo"], self._fhd))
 
     def _cancel(self):
         self._job.stop()
@@ -330,7 +586,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             self.session.openWithCallback(
                 _do_install,
                 MessageBox,
-                "New version available: v%s (current v%s).\nInstall automatic update now?" % (
+                "New update available: v%s (current v%s).\nInstall automatic update now?" % (
                     info["latest"], info["current"]
                 ),
                 MessageBox.TYPE_YESNO,
@@ -367,25 +623,64 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
 
 class MizouIPTVBouquetScreen(Screen):
-    skin = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="860,520" title="Mizou IPTV Bouquet v2.0.2 — Bouquets">
-      <widget name="header" position="30,20" size="800,34" font="Regular;20" foregroundColor="#38bdf8" />
-      <widget name="bouquets" position="30,65" size="800,320" itemHeight="44" scrollbarMode="showOnDemand" />
-      <widget name="footer" position="30,395" size="800,34" font="Regular;18" foregroundColor="#8ea3b8" />
-      <widget source="key_red" render="Label" position="30,445" size="150,45" font="Regular;19" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="195,445" size="195,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1f771f" />
-      <widget source="key_yellow" render="Label" position="405,445" size="225,45" font="Regular;19" halign="center" valign="center" backgroundColor="#a08500" />
-      <widget source="key_blue" render="Label" position="645,445" size="185,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1d4ed8" />
+    _SKIN_FHD = """
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1720,118" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,118" size="1720,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="32,19" size="200,80" alphatest="blend" scale="1" />
+      <widget name="title" position="254,20" size="840,44" font="Regular;34" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="header" position="254,68" size="1020,32" font="Regular;22" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="shortcuts" position="1120,26" size="564,34" font="Regular;20" halign="right" foregroundColor="#94a3b8" transparent="1" />
+      <eLabel position="36,136" size="1648,44" backgroundColor="#142030" zPosition="-1" />
+      <eLabel position="64,136" size="760,44" text="SERVER / BOUQUET" font="Regular;19" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="856,136" size="150,44" text="TYPE" font="Regular;19" halign="center" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="1046,136" size="220,44" text="CHANNELS" font="Regular;19" halign="center" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="1296,136" size="360,44" text="LAST UPDATED" font="Regular;19" halign="right" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <widget name="bouquets" position="36,184" size="1648,576" scrollbarMode="showOnDemand" backgroundColor="#0b1117" />
+      <eLabel position="36,768" size="1648,1" backgroundColor="#1f2e40" />
+      <widget name="footer" position="36,776" size="1648,34" font="Regular;21" foregroundColor="#94a3b8" transparent="1" />
+      <widget source="key_red" render="Label" position="36,820" size="340,60" font="Regular;24" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="406,820" size="400,60" font="Regular;24" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="836,820" size="430,60" font="Regular;24" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+      <widget source="key_blue" render="Label" position="1296,820" size="388,60" font="Regular;24" halign="center" valign="center" backgroundColor="#1d4ed8" foregroundColor="#ffffff" />
+    </screen>
+    """
+    _SKIN_HD = """
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+      <eLabel position="0,0" size="1140,80" backgroundColor="#101925" zPosition="-1" />
+      <eLabel position="0,80" size="1140,2" backgroundColor="#1e3a5f" zPosition="1" />
+      <widget name="logo" position="24,14" size="130,52" alphatest="blend" scale="1" />
+      <widget name="title" position="170,12" size="540,30" font="Regular;24" foregroundColor="#f8fafc" transparent="1" />
+      <widget name="header" position="170,46" size="680,24" font="Regular;16" foregroundColor="#38bdf8" transparent="1" />
+      <widget name="shortcuts" position="730,18" size="384,26" font="Regular;15" halign="right" foregroundColor="#94a3b8" transparent="1" />
+      <eLabel position="28,94" size="1084,32" backgroundColor="#142030" zPosition="-1" />
+      <eLabel position="48,94" size="490,32" text="SERVER / BOUQUET" font="Regular;14" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="556,94" size="112,32" text="TYPE" font="Regular;14" halign="center" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="688,94" size="150,32" text="CHANNELS" font="Regular;14" halign="center" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <eLabel position="854,94" size="238,32" text="LAST UPDATED" font="Regular;14" halign="right" valign="center" foregroundColor="#7d91a6" transparent="1" />
+      <widget name="bouquets" position="28,130" size="1084,360" scrollbarMode="showOnDemand" backgroundColor="#0b1117" />
+      <eLabel position="28,500" size="1084,1" backgroundColor="#1f2e40" />
+      <widget name="footer" position="28,510" size="1084,30" font="Regular;16" foregroundColor="#94a3b8" transparent="1" />
+      <widget source="key_red" render="Label" position="28,554" size="220,48" font="Regular;19" halign="center" valign="center" backgroundColor="#991b1b" foregroundColor="#ffffff" />
+      <widget source="key_green" render="Label" position="266,554" size="260,48" font="Regular;19" halign="center" valign="center" backgroundColor="#166534" foregroundColor="#ffffff" />
+      <widget source="key_yellow" render="Label" position="544,554" size="284,48" font="Regular;19" halign="center" valign="center" backgroundColor="#a16207" foregroundColor="#ffffff" />
+      <widget source="key_blue" render="Label" position="846,554" size="266,48" font="Regular;19" halign="center" valign="center" backgroundColor="#1d4ed8" foregroundColor="#ffffff" />
     </screen>
     """
 
     def __init__(self, session):
+        self._fhd = _is_fhd()
+        self.skin = self._SKIN_FHD if self._fhd else self._SKIN_HD
         Screen.__init__(self, session)
         self.sources = []
         self._job = _MainThreadJobRunner()
         self._update_job = _MainThreadJobRunner()
-        self["header"] = Label("Mizou IPTV v%s (OK/Yellow: Load Channels · 0: Edit · MENU: Settings · INFO: Update)" % get_current_version())
-        self["bouquets"] = MenuList([])
+        self._layout_checked = False
+        self["logo"] = Pixmap()
+        self["title"] = Label("Mizou IPTV Bouquet  v%s" % get_current_version())
+        self["header"] = Label("")
+        self["shortcuts"] = Label("OK: Load  ·  0: Edit  ·  MENU: Settings  ·  INFO: Update")
+        self["bouquets"] = _ServerCardList([], fhd=self._fhd)
         self["footer"] = Label("")
         self["key_red"] = StaticText("Delete")
         self["key_green"] = StaticText("Add Server")
@@ -403,11 +698,17 @@ class MizouIPTVBouquetScreen(Screen):
             "0": self.openEdit,
         }, -1)
         self.refreshList()
-        try:
-            if load_config().get("auto_update", {}).get("auto_check_on_start", False):
-                self._checkUpdateSilent()
-        except Exception:
-            pass
+        self.onLayoutFinish.append(self._onFirstLayout)
+
+    def _onFirstLayout(self):
+        _load_logo(self["logo"], self._fhd)
+        if not self._layout_checked:
+            self._layout_checked = True
+            try:
+                if load_config().get("auto_update", {}).get("auto_check_on_start", True):
+                    self._checkUpdateOnOpen()
+            except Exception:
+                pass
 
     def _close(self):
         self._job.stop()
@@ -415,26 +716,32 @@ class MizouIPTVBouquetScreen(Screen):
         self.close()
 
     def refreshList(self):
-        self.sources = get_sources()
+        cfg = load_config()
+        self.sources = get_sources(cfg)
+        total_ch = sum(int(s.get("channel_count") or 0) for s in self.sources)
+        epg_on = bool(cfg.get("epg_pro_mizou1984", {}).get("enabled", True))
+        self["title"].setText("Mizou IPTV Bouquet  v%s" % get_current_version())
+        self["header"].setText(
+            "%d Servers  ·  %s Channels  ·  EPG Pro Mizou1984: %s" % (
+                len(self.sources), _fmt_num(total_ch), "ON" if epg_on else "OFF"
+            )
+        )
         items = []
         if not self.sources:
-            items.append(("No bouquets yet — Press Green (Add Server) or Blue (PC Web Entry)", None))
+            items.append(_build_server_entry(None, fhd=self._fhd, alt=False))
         else:
-            for s in self.sources:
-                mode_tag = "Xtream" if s.get("mode") == "xtream" else "M3U"
-                cnt = s.get("channel_count") or 0
-                upd = s.get("last_updated") or "not updated"
-                label = "%s   [%s | %d ch | %s]" % (s.get("name") or s.get("id"), mode_tag, cnt, upd)
-                items.append((label, s))
+            for idx, s in enumerate(self.sources):
+                items.append(_build_server_entry(s, fhd=self._fhd, alt=(idx % 2 == 1)))
         self["bouquets"].setList(items)
         url = get_web_server_url()
         self["footer"].setText(
-            ("PC Entry: %s  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update" % url) if url else "Blue: PC Web  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update"
+            ("PC Web Entry: %s  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update" % url)
+            if url else
+            "Blue: PC Web Entry  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update"
         )
 
     def _current(self):
-        cur = self["bouquets"].getCurrent()
-        return cur[1] if cur else None
+        return self["bouquets"].getSelectedSource()
 
     def openAdd(self):
         self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen)
@@ -459,8 +766,8 @@ class MizouIPTVBouquetScreen(Screen):
         def _done(res):
             reload_enigma2_bouquets()
             self.refreshList()
-            msg = "Loaded %d channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
-                res["channels"], src.get("name")
+            msg = "Loaded %s channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
+                _fmt_num(res["channels"]), src.get("name")
             )
             self.session.open(MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
 
@@ -485,7 +792,7 @@ class MizouIPTVBouquetScreen(Screen):
             if answer:
                 delete_source(src["id"])
                 self.refreshList()
-        self.session.openWithCallback(_confirm, MessageBox, "Delete bouquet '%s'?" % src.get("name"), MessageBox.TYPE_YESNO)
+        self.session.openWithCallback(_confirm, MessageBox, "Delete server '%s'?" % src.get("name"), MessageBox.TYPE_YESNO)
 
     def showWebUrl(self):
         try:
@@ -504,10 +811,53 @@ class MizouIPTVBouquetScreen(Screen):
         if answer and TryQuitMainloop is not None:
             self.session.open(TryQuitMainloop, 3)
 
-    def _checkUpdateSilent(self):
+    def _promptInstallUpdate(self, info):
+        def _do_install(answer):
+            if not answer:
+                return
+            self["footer"].setText("Downloading & verifying v%s..." % info["latest"])
+            started = self._update_job.start(
+                apply_update,
+                lambda res: (
+                    self["title"].setText("Mizou IPTV Bouquet  v%s  (Restart GUI)" % res["latest"]),
+                    self.refreshList(),
+                    self.session.openWithCallback(
+                        self._restartGuiPrompt,
+                        MessageBox,
+                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
+                            res["current"], res["latest"], res["updated_files"]
+                        ),
+                        MessageBox.TYPE_YESNO,
+                    ),
+                ),
+                lambda exc: (
+                    self.refreshList(),
+                    self.session.open(MessageBox, "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12),
+                ),
+            )
+            if not started:
+                self["footer"].setText("Update already running...")
+
+        self.session.openWithCallback(
+            _do_install,
+            MessageBox,
+            "New update available!\n\nVersion: v%s  (current: v%s)\nDo you want to download and install it now?" % (
+                info["latest"], info["current"]
+            ),
+            MessageBox.TYPE_YESNO,
+        )
+
+    def _checkUpdateOnOpen(self):
+        global _UPDATE_PROMPTED_VERSION
+
         def _found(info):
             if info.get("has_update"):
-                self["footer"].setText("Update v%s available! Press INFO to auto-update." % info["latest"])
+                latest = str(info.get("latest") or "")
+                self["footer"].setText("Update v%s available! Press INFO to install." % latest)
+                if latest and _UPDATE_PROMPTED_VERSION != latest:
+                    _UPDATE_PROMPTED_VERSION = latest
+                    self._promptInstallUpdate(info)
+
         self._update_job.start(check_for_update, _found)
 
     def autoUpdatePlugin(self):
@@ -523,41 +873,7 @@ class MizouIPTVBouquetScreen(Screen):
                     timeout=6,
                 )
                 return
-
-            def _do_install(answer):
-                if not answer:
-                    return
-                self["footer"].setText("Downloading & verifying v%s..." % info["latest"])
-                started = self._update_job.start(
-                    apply_update,
-                    lambda res: (
-                        self["header"].setText("Mizou IPTV v%s (Restart GUI to finish update)" % res["latest"]),
-                        self.refreshList(),
-                        self.session.openWithCallback(
-                            self._restartGuiPrompt,
-                            MessageBox,
-                            "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
-                                res["current"], res["latest"], res["updated_files"]
-                            ),
-                            MessageBox.TYPE_YESNO,
-                        ),
-                    ),
-                    lambda exc: (
-                        self.refreshList(),
-                        self.session.open(MessageBox, "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12),
-                    ),
-                )
-                if not started:
-                    self["footer"].setText("Update already running...")
-
-            self.session.openWithCallback(
-                _do_install,
-                MessageBox,
-                "New version available: v%s (current v%s).\nInstall automatic update now?" % (
-                    info["latest"], info["current"]
-                ),
-                MessageBox.TYPE_YESNO,
-            )
+            self._promptInstallUpdate(info)
 
         started = self._update_job.start(
             check_for_update,
@@ -613,7 +929,7 @@ def Plugins(**kwargs):
     return [
         PluginDescriptor(
             name="Mizou IPTV Bouquet",
-            description="Multi-Bouquet IPTV Converter, PC Web Entry, EPG Pro Mizou1984 & Picons",
+            description="Multi-Bouquet IPTV Converter (Full HD), PC Web Entry, EPG Pro Mizou1984 & Picons",
             icon="plugin.png",
             where=[PluginDescriptor.WHERE_PLUGINMENU],
             fnc=main,

@@ -40,7 +40,7 @@ UA_LIST = [
 def default_config():
     return {
         "plugin": "MizouIPTVBouquet",
-        "version": "2.0.2",
+        "version": "2.0.5",
         "epg_bridge": "EPG Pro Mizou1984",
         "sources": [],
         "bouquet": {
@@ -88,7 +88,7 @@ def default_config():
             "owner": "mizouh1984",
             "repo": "MizouIPTVBouquet",
             "branch": "main",
-            "auto_check_on_start": False,
+            "auto_check_on_start": True,
         },
     }
 
