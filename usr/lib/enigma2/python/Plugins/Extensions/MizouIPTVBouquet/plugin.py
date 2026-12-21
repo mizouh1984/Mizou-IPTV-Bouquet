@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.5)
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.1.0)
 - Auto-detected Full HD (1920x1080) & HD (1280x720) skins
 - Redesigned card-style Server/Bouquet list with status bar, mode badge & host subtitle
 - Automatic update notification popup when opening the plugin
@@ -428,7 +428,13 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
             "yellow": self.saveOnly,
         }, -1)
         self._rebuild()
-        self.onLayoutFinish.append(lambda: _load_logo(self["logo"], self._fhd))
+        self.onLayoutFinish.append(self._onLayout)
+
+    def _onLayout(self):
+        _load_logo(self["logo"], self._fhd)
+
+    def _closeOk(self, *_args):
+        self.close(True)
 
     def _cancel(self):
         self._job.stop()
@@ -486,7 +492,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
             msg = "Loaded %s channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
                 _fmt_num(res["channels"]), saved.get("name") or "bouquet"
             )
-            self.session.openWithCallback(lambda *_: self.close(True), MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
+            self.session.openWithCallback(self._closeOk, MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
 
         def _err(exc):
             self["hint"].setText("Failed: %s" % str(exc)[:90])
@@ -502,7 +508,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1600,116" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,116" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,18" size="200,80" alphatest="blend" />
@@ -515,7 +521,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1060,76" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,76" size="1060,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="20,18" size="100,40" alphatest="blend" />
@@ -604,7 +610,13 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             "ok": self.save,
             "yellow": self.runAutoUpdate,
         }, -1)
-        self.onLayoutFinish.append(lambda: _load_logo(self["logo"], self._fhd))
+        self.onLayoutFinish.append(self._onLayout)
+
+    def _onLayout(self):
+        _load_logo(self["logo"], self._fhd)
+
+    def _closeNow(self, *_args):
+        self.close()
 
     def _cancel(self):
         self._job.stop()
@@ -680,7 +692,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             save_config(cfg)
             sync_cron_job(cfg)
             self._job.stop()
-            self.session.openWithCallback(lambda *_: self.close(), MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
+            self.session.openWithCallback(self._closeNow, MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
         except Exception as exc:
             _log_crash("MizouIPTVSettingsScreen.save")
             self.session.open(MessageBox, "Could not save settings: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=10)
@@ -688,7 +700,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
 class MizouIPTVBouquetScreen(Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1720,118" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,118" size="1720,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,19" size="200,80" alphatest="blend" />
@@ -710,7 +722,7 @@ class MizouIPTVBouquetScreen(Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.0.5" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1140,80" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,80" size="1140,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="24,20" size="100,40" alphatest="blend" />
@@ -807,9 +819,12 @@ class MizouIPTVBouquetScreen(Screen):
     def _current(self):
         return self["bouquets"].getSelectedSource()
 
+    def _onChildClosed(self, *_args):
+        self.refreshList()
+
     def openAdd(self):
         try:
-            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen)
+            self.session.openWithCallback(self._onChildClosed, MizouIPTVAddScreen)
         except Exception as exc:
             _log_crash("openAdd")
             self.session.open(MessageBox, "Could not open Add Server screen: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
@@ -820,14 +835,14 @@ class MizouIPTVBouquetScreen(Screen):
             self.openAdd()
             return
         try:
-            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVAddScreen, src)
+            self.session.openWithCallback(self._onChildClosed, MizouIPTVAddScreen, src)
         except Exception as exc:
             _log_crash("openEdit")
             self.session.open(MessageBox, "Could not open Edit screen: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
 
     def openSettings(self):
         try:
-            self.session.openWithCallback(lambda *_: self.refreshList(), MizouIPTVSettingsScreen)
+            self.session.openWithCallback(self._onChildClosed, MizouIPTVSettingsScreen)
         except Exception as exc:
             _log_crash("openSettings")
             self.session.open(MessageBox, "Could not open Settings (MENU): %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12)
