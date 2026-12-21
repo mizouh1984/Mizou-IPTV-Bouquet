@@ -74,7 +74,7 @@ def _render_page(message="", error=""):
             '<td dir="ltr" class="mono">%s</td><td dir="ltr" class="mono">%s</td>'
             '<td class="actions">'
             '<form method="post" action="/update" style="display:inline">'
-            '<input type="hidden" name="id" value="%s"><button class="btn-sm">تحديث</button></form> '
+            '<input type="hidden" name="id" value="%s"><button class="btn-sm" style="background:#166534;border-color:#22c55e66">تحميل القنوات</button></form> '
             '<form method="post" action="/delete" style="display:inline">'
             '<input type="hidden" name="id" value="%s"><button class="btn-sm btn-del">حذف</button></form>'
             '</td></tr>' % (sname, mode_lbl, cnt, upd, detail, user, sid, sid)
@@ -123,7 +123,7 @@ function toggleMode(v){
 <body><div class="wrap">
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
 <div>
-<h1>Mizou IPTV Bouquet <span class="sub mono">v2.0.1</span></h1>
+<h1>Mizou IPTV Bouquet <span class="sub mono">v2.0.2</span></h1>
 <div class="sub">واجهة إدخال السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
 </div>
 <form method="post" action="/self-update">
@@ -132,7 +132,13 @@ function toggleMode(v){
 </div>
 %s
 <div class="card">
-<h2>الباقات المضافة حالياً</h2>
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+<h2 style="margin:0">الباقات المضافة حالياً</h2>
+<form method="post" action="/update" style="margin:0">
+<input type="hidden" name="id" value="">
+<button class="btn-sm" style="background:#0369a1;border-color:#38bdf866;padding:7px 14px" type="submit">تحميل كل القنوات الآن</button>
+</form>
+</div>
 <table><thead><tr><th>الباقة</th><th>السيرفر / الرابط</th><th>المستخدم</th><th>إجراء</th></tr></thead>
 <tbody>%s</tbody></table>
 </div>
@@ -162,7 +168,10 @@ function toggleMode(v){
 <input type="text" dir="ltr" class="mono" name="m3u_url" placeholder="https://example.com/playlist.m3u">
 </div>
 <label><input type="checkbox" name="update_now" value="1" checked style="width:auto"> تحميل القنوات وربط EPG Pro Mizou1984 والشعارات فوراً</label>
-<button class="btn" type="submit">حفظ الباقة</button>
+<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
+<button class="btn" style="margin-top:0;background:#16a34a;color:#fff" type="submit" name="update_now" value="1">حفظ وتحميل القنوات</button>
+<button class="btn" style="margin-top:0" type="submit" name="save_only" value="1">حفظ فقط</button>
+</div>
 </form>
 </div>
 
@@ -255,7 +264,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if mode == "m3u_url" and not m3u_url:
                     raise ValueError("يرجى إدخال رابط M3U.")
                 entry = upsert_source({
-                    "id": _slugify(name),
+                    "id": "",
                     "name": name,
                     "mode": mode,
                     "server": server,
@@ -265,9 +274,9 @@ class _Handler(BaseHTTPRequestHandler):
                     "m3u_url": m3u_url,
                 })
                 msg = "تم حفظ الباقة: %s" % name
-                if form.get("update_now") == "1":
+                if form.get("save_only") != "1" and form.get("update_now") == "1":
                     res = run_update(entry["id"])
-                    msg += " (تم تحميل %d قناة وتنزيل %d شعار وربط EPG Pro Mizou1984)" % (res["channels"], res["picons_ok"])
+                    msg += " (تم تحميل %d قناة وربط EPG Pro Mizou1984 والشعارات في الخلفية)" % res["channels"]
                 self._send_html(_render_page(message=msg))
                 return
 

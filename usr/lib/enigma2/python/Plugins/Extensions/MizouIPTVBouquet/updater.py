@@ -2,26 +2,32 @@
 """
 Safe Auto-Updater for Mizou IPTV Bouquet (GitHub Raw HTTPS).
 Preserves /etc/enigma2/mizou_iptv_config.json and user bouquets.
+Includes legacy repo migration, CDN cache-busting, curl/wget fallback,
+Python syntax check before overwrite, and stale bytecode cleanup.
 Python 2/3 compatible.
 """
 from __future__ import print_function
 import os
 import re
 import ssl
+import subprocess
+import time
 
 try:
     from urllib.request import Request, urlopen
+    from urllib.error import HTTPError
 except ImportError:
-    from urllib2 import Request, urlopen
+    from urllib2 import Request, urlopen, HTTPError
 
-from .converter import load_config
+from .converter import load_config, save_config
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_VERSION = "2.0.1"
+DEFAULT_VERSION = "2.0.2"
 DEFAULT_OWNER = "mizouh1984"
 DEFAULT_REPO = "MizouIPTVBouquet"
 DEFAULT_BRANCH = "main"
 PLUGIN_REL_BASE = "usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet"
+LOG_PATH = "/tmp/mizou_iptv.log"
 UPDATE_FILES = (
     "__init__.py",
     "plugin.py",
@@ -35,16 +41,42 @@ UPDATE_FILES = (
 )
 
 
+def _log(msg):
+    try:
+        ts = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(LOG_PATH, "ab") as f:
+            line = "[%s] [updater] %s\n" % (ts, msg)
+            f.write(line.encode("utf-8", errors="ignore") if hasattr(line, "encode") else line)
+    except Exception:
+        pass
+
+
 def _safe_part(val, fallback):
     cleaned = re.sub(r"[^a-zA-Z0-9_.-]", "", (val or "").strip())[:64]
     return cleaned or fallback
 
 
+def _normalize_repo(owner, repo, branch):
+    ow = _safe_part(owner, DEFAULT_OWNER)
+    rp = _safe_part(repo, DEFAULT_REPO)
+    br = _safe_part(branch, DEFAULT_BRANCH)
+    if ow.lower() == "mizou1984":
+        ow = DEFAULT_OWNER
+    if rp.lower() in ("mizou-iptv-bouquet", "mizouiptvbouquet"):
+        rp = DEFAULT_REPO
+    return ow, rp, br
+
+
+def _cache_bust(url):
+    sep = "&" if "?" in url else "?"
+    return "%s%st=%d" % (url, sep, int(time.time()))
+
+
 def get_current_version():
     init_path = os.path.join(PLUGIN_DIR, "__init__.py")
     try:
-        with open(init_path, "r") as f:
-            text = f.read()
+        with open(init_path, "rb") as f:
+            text = f.read().decode("utf-8", errors="ignore")
         m = re.search(r'__version__\s*=\s*["\']([0-9A-Za-z._-]+)["\']', text)
         if m:
             return m.group(1)
@@ -64,33 +96,120 @@ def _raw_base(cfg=None):
     if cfg is None:
         cfg = load_config()
     upd = cfg.get("auto_update", {}) if isinstance(cfg, dict) else {}
-    owner = _safe_part(upd.get("owner"), DEFAULT_OWNER)
-    repo = _safe_part(upd.get("repo"), DEFAULT_REPO)
-    branch = _safe_part(upd.get("branch"), DEFAULT_BRANCH)
+    owner, repo, branch = _normalize_repo(
+        upd.get("owner"), upd.get("repo"), upd.get("branch")
+    )
     return "https://raw.githubusercontent.com/%s/%s/%s" % (owner, repo, branch)
 
 
+def _default_raw_base():
+    return "https://raw.githubusercontent.com/%s/%s/%s" % (
+        DEFAULT_OWNER, DEFAULT_REPO, DEFAULT_BRANCH
+    )
+
+
+def _fetch_via_cli(url, timeout=18):
+    t = str(int(timeout))
+    ua = "MizouIPTVBouquet-Updater/" + get_current_version()
+    candidates = [
+        ["curl", "-sSLk", "--fail", "--max-time", t, "-H", "Cache-Control: no-cache", "-A", ua, url],
+        ["wget", "-q", "--no-check-certificate", "-T", t, "--header=Cache-Control: no-cache", "-U", ua, "-O", "-", url],
+    ]
+    for cmd in candidates:
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out, err = proc.communicate()
+            if proc.returncode == 0 and out:
+                return out[:2 * 1024 * 1024]
+            if err:
+                _log("%s failed (%s): %s" % (cmd[0], proc.returncode, err[:160]))
+        except OSError:
+            continue
+        except Exception as exc:
+            _log("%s error: %s" % (cmd[0], exc))
+    return None
+
+
 def _fetch_bytes(url, timeout=15):
-    req = Request(url, headers={"User-Agent": "MizouIPTVBouquet-Updater/" + get_current_version()})
+    full_url = _cache_bust(url)
+    ua = "MizouIPTVBouquet-Updater/" + get_current_version()
+    req = Request(full_url, headers={
+        "User-Agent": ua,
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    })
+    last_exc = None
     try:
-        resp = urlopen(req, timeout=timeout)
-    except Exception as exc:
-        msg = str(exc).lower()
-        if "ssl" in msg or "certificate" in msg or "verify" in msg:
-            ctx = ssl._create_unverified_context()
-            resp = urlopen(req, timeout=timeout, context=ctx)
-        else:
+        try:
+            resp = urlopen(req, timeout=timeout)
+        except HTTPError:
             raise
-    return resp.read(2 * 1024 * 1024)
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "ssl" in msg or "certificate" in msg or "verify" in msg or "tls" in msg or "handshake" in msg:
+                ctx = ssl._create_unverified_context()
+                resp = urlopen(req, timeout=timeout, context=ctx)
+            else:
+                raise
+        data = resp.read(2 * 1024 * 1024)
+        if data:
+            return data
+    except HTTPError as exc:
+        last_exc = exc
+        if exc.code == 404:
+            raise
+        _log("urllib HTTP %s for %s" % (exc.code, url))
+    except Exception as exc:
+        last_exc = exc
+        _log("urllib error for %s: %s" % (url, exc))
+
+    cli_data = _fetch_via_cli(full_url, timeout=timeout)
+    if cli_data:
+        _log("CLI fallback succeeded for %s (%d bytes)" % (url, len(cli_data)))
+        return cli_data
+    if last_exc is not None:
+        raise last_exc
+    raise IOError("Empty response from %s" % url)
+
+
+def _extract_version(raw):
+    text = raw.decode("utf-8", errors="ignore").lstrip("\ufeff").strip()
+    if not text:
+        raise ValueError("Empty version.txt received from GitHub.")
+    latest = text.splitlines()[0].strip()
+    if not re.match(r"^[0-9]+\.[0-9]+", latest):
+        raise ValueError("Invalid version.txt received from GitHub: %s" % latest[:40])
+    return latest
 
 
 def check_for_update(cfg=None):
     current = get_current_version()
+    if cfg is None:
+        cfg = load_config()
     base = _raw_base(cfg)
-    raw = _fetch_bytes(base + "/version.txt", timeout=12)
-    latest = raw.decode("utf-8", errors="ignore").strip().splitlines()[0].strip()
-    if not re.match(r"^[0-9]+\.[0-9]+", latest):
-        raise ValueError("Invalid version.txt received from GitHub.")
+    used_default = False
+    try:
+        raw = _fetch_bytes(base + "/version.txt", timeout=12)
+    except Exception as first_exc:
+        fallback_base = _default_raw_base()
+        if base != fallback_base:
+            _log("Primary repo %s failed (%s); trying default %s" % (base, first_exc, fallback_base))
+            raw = _fetch_bytes(fallback_base + "/version.txt", timeout=12)
+            base = fallback_base
+            used_default = True
+        else:
+            raise
+    if used_default and isinstance(cfg, dict):
+        try:
+            cfg.setdefault("auto_update", {})
+            cfg["auto_update"]["owner"] = DEFAULT_OWNER
+            cfg["auto_update"]["repo"] = DEFAULT_REPO
+            cfg["auto_update"]["branch"] = DEFAULT_BRANCH
+            save_config(cfg)
+        except Exception:
+            pass
+    latest = _extract_version(raw)
+    _log("Checked update: current=%s latest=%s base=%s" % (current, latest, base))
     return {
         "current": current,
         "latest": latest,
@@ -99,35 +218,78 @@ def check_for_update(cfg=None):
     }
 
 
+def _clean_bytecode(py_path):
+    stem = py_path[:-3] if py_path.endswith(".py") else py_path
+    for ext in (".pyc", ".pyo"):
+        try:
+            p = stem + ext
+            if os.path.isfile(p):
+                os.remove(p)
+        except Exception:
+            pass
+    cache_dir = os.path.join(PLUGIN_DIR, "__pycache__")
+    mod_name = os.path.basename(stem)
+    if os.path.isdir(cache_dir):
+        try:
+            for entry in os.listdir(cache_dir):
+                if entry.startswith(mod_name + ".") and (entry.endswith(".pyc") or entry.endswith(".pyo")):
+                    os.remove(os.path.join(cache_dir, entry))
+        except Exception:
+            pass
+
+
 def apply_update(cfg=None):
     info = check_for_update(cfg)
     base = info["raw_base"]
-    updated = []
-    for fname in UPDATE_FILES:
-        url = "%s/%s/%s" % (base, PLUGIN_REL_BASE, fname)
-        try:
-            data = _fetch_bytes(url, timeout=20)
-        except Exception:
-            if fname.endswith(".png"):
-                continue
-            raise
-        if not data or len(data) < 16:
-            if fname.endswith(".png"):
-                continue
-            raise ValueError("Downloaded file is empty: %s" % fname)
-        if fname.endswith(".py"):
-            head = data[:120].decode("utf-8", errors="ignore").lstrip().lower()
-            if head.startswith("<!doctype") or head.startswith("<html"):
-                raise ValueError("Unexpected HTML response while updating %s" % fname)
-        dest = os.path.join(PLUGIN_DIR, fname)
-        tmp = dest + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(data)
-        os.rename(tmp, dest)
-        updated.append(fname)
-    return {
-        "current": info["current"],
-        "latest": info["latest"],
-        "updated_files": len(updated),
-        "has_update": info["has_update"],
-    }
+    staged = []
+    try:
+        for fname in UPDATE_FILES:
+            url = "%s/%s/%s" % (base, PLUGIN_REL_BASE, fname)
+            try:
+                data = _fetch_bytes(url, timeout=22)
+            except Exception as exc:
+                if fname.endswith(".png"):
+                    _log("Skipping optional icon %s: %s" % (fname, exc))
+                    continue
+                raise
+            if not data or len(data) < 16:
+                if fname.endswith(".png"):
+                    continue
+                raise ValueError("Downloaded file is empty: %s" % fname)
+            if fname.endswith(".py"):
+                head = data[:120].decode("utf-8", errors="ignore").lstrip().lower()
+                if head.startswith("<!doctype") or head.startswith("<html"):
+                    raise ValueError("Unexpected HTML response while updating %s" % fname)
+                compile(data, fname, "exec")
+            dest = os.path.join(PLUGIN_DIR, fname)
+            tmp = dest + ".upd_tmp"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            try:
+                os.chmod(tmp, 0o644)
+            except Exception:
+                pass
+            staged.append((fname, tmp, dest))
+
+        # Commit all staged files atomically only after every .py downloaded and compiled cleanly
+        updated = []
+        for fname, tmp, dest in staged:
+            os.rename(tmp, dest)
+            if fname.endswith(".py"):
+                _clean_bytecode(dest)
+            updated.append(fname)
+        _log("Applied update v%s -> v%s (%d files)" % (info["current"], info["latest"], len(updated)))
+        return {
+            "current": info["current"],
+            "latest": info["latest"],
+            "updated_files": len(updated),
+            "has_update": info["has_update"],
+        }
+    except Exception:
+        for _fname, tmp, _dest in staged:
+            try:
+                if os.path.isfile(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
+        raise

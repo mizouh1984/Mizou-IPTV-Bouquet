@@ -10,6 +10,8 @@ import json
 import os
 import re
 import ssl
+import subprocess
+import threading
 import time
 
 try:
@@ -21,7 +23,7 @@ except ImportError:
     from urlparse import urlparse
 
 from .epg_bridge import write_epg_mappings, trigger_epg_pro_refresh
-from .picon_downloader import download_picons
+from .picon_downloader import download_picons, download_picons_async
 
 CONFIG_PATH = "/etc/enigma2/mizou_iptv_config.json"
 BOUQUETS_TV = "/etc/enigma2/bouquets.tv"
@@ -38,7 +40,7 @@ UA_LIST = [
 def default_config():
     return {
         "plugin": "MizouIPTVBouquet",
-        "version": "2.0.1",
+        "version": "2.0.2",
         "epg_bridge": "EPG Pro Mizou1984",
         "sources": [],
         "bouquet": {
@@ -104,6 +106,15 @@ def normalize_config(cfg):
         if isinstance(cfg.get(key), dict):
             base[key].update(cfg[key])
 
+    # Auto-migrate legacy GitHub owner/repo values so old configs never hit 404
+    upd = base.get("auto_update", {})
+    if str(upd.get("owner") or "").strip().lower() == "mizou1984":
+        upd["owner"] = "mizouh1984"
+    if str(upd.get("repo") or "").strip().lower() in ("mizou-iptv-bouquet", "mizouiptvbouquet"):
+        upd["repo"] = "MizouIPTVBouquet"
+    if not str(upd.get("branch") or "").strip():
+        upd["branch"] = "main"
+
     sources = cfg.get("sources")
     if isinstance(sources, list):
         base["sources"] = sources
@@ -141,19 +152,24 @@ def load_config():
         return default_config()
 
 
+def _to_utf8_bytes(val):
+    if isinstance(val, bytes):
+        return val
+    try:
+        return val.encode("utf-8", errors="ignore")
+    except Exception:
+        return str(val)
+
+
 def save_config(cfg):
     cfg = normalize_config(cfg)
     parent = os.path.dirname(CONFIG_PATH)
     if parent and not os.path.isdir(parent):
         os.makedirs(parent)
     tmp = CONFIG_PATH + ".tmp"
-    text = json.dumps(cfg, indent=2, ensure_ascii=False)
-    try:
-        data = text.decode("utf-8") if hasattr(text, "decode") else text
-    except Exception:
-        data = text
-    with io.open(tmp, "w", encoding="utf-8") as f:
-        f.write(data + u"\n")
+    text = json.dumps(cfg, indent=2, ensure_ascii=False) + "\n"
+    with open(tmp, "wb") as f:
+        f.write(_to_utf8_bytes(text))
     try:
         os.chmod(tmp, 0o600)
     except Exception:
@@ -171,7 +187,17 @@ def get_sources(cfg=None):
 def upsert_source(entry):
     cfg = load_config()
     sources = cfg.get("sources") or []
-    sid = entry.get("id") or _slugify(entry.get("name"), "bouquet_%d" % (len(sources) + 1))
+    explicit_id = (entry.get("id") or "").strip()
+    if not explicit_id:
+        base_id = _slugify(entry.get("name"), "bouquet")
+        existing_ids = set(s.get("id") for s in sources)
+        sid = base_id
+        counter = 2
+        while sid in existing_ids:
+            sid = "%s_%d" % (base_id, counter)
+            counter += 1
+    else:
+        sid = explicit_id
     entry["id"] = sid
     entry.setdefault("last_updated", "")
     entry.setdefault("channel_count", 0)
@@ -294,7 +320,27 @@ def _urlopen_compat(req, timeout=25):
         raise
 
 
-def _fetch_text(url, timeout=25):
+def _fetch_via_cli(url, timeout=18):
+    """Fallback downloader using curl/wget (handles older Enigma2 OpenSSL/urllib quirks)."""
+    commands = [
+        ["curl", "-sSLk", "--compressed", "-A", "VLC/3.0.18 LibVLC/3.0.18", "--max-time", str(timeout), url],
+        ["wget", "-q", "--no-check-certificate", "-U", "VLC/3.0.18 LibVLC/3.0.18", "-T", str(timeout), "-O", "-", url],
+    ]
+    for cmd in commands:
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out, _err = proc.communicate()
+            if proc.returncode == 0 and out and len(out) > 10:
+                raw = _decompress_if_gzip(out, "")
+                text = _decode_bytes(raw)
+                if text and text.strip():
+                    return text
+        except Exception:
+            continue
+    return ""
+
+
+def _fetch_text(url, timeout=15):
     last_err = None
     for ua in UA_LIST:
         try:
@@ -315,7 +361,15 @@ def _fetch_text(url, timeout=25):
                 return text
         except Exception as exc:
             last_err = exc
+            _log("urllib fetch warning (%s): %s" % (ua[:15], exc))
             continue
+
+    # Automatic curl / wget fallback (fixes many Enigma2 HTTPS & IPTV panel blocks)
+    cli_text = _fetch_via_cli(url, timeout=timeout)
+    if cli_text:
+        _log("CLI curl/wget fallback succeeded (%d bytes)" % len(cli_text))
+        return cli_text
+
     if last_err is not None:
         raise last_err
     return ""
@@ -484,11 +538,22 @@ def _fetch_xtream(src):
     return channels, xmltv_url
 
 
+def _clean_bouquet_label(text):
+    return re.sub(r"[\r\n]+", " ", (text or "")).strip()
+
+
+def _atomic_write_utf8(path, content):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(_to_utf8_bytes(content))
+    os.rename(tmp, path)
+
+
 def _register_bouquets(filenames):
     existing = ""
     if os.path.isfile(BOUQUETS_TV):
-        with open(BOUQUETS_TV, "r") as f:
-            existing = f.read()
+        with open(BOUQUETS_TV, "rb") as f:
+            existing = _decode_bytes(f.read())
     lines = [l for l in existing.splitlines() if l.strip()]
     changed = False
     for fn in filenames:
@@ -497,22 +562,21 @@ def _register_bouquets(filenames):
             lines.append(entry)
             changed = True
     if changed:
-        with open(BOUQUETS_TV, "w") as f:
-            f.write("\n".join(lines) + "\n")
+        _atomic_write_utf8(BOUQUETS_TV, "\n".join(lines) + "\n")
 
 
 def reload_enigma2_bouquets():
+    """Reload only user bouquets (avoids slow full satellite reloadServicelist freeze)."""
     try:
         from enigma import eDVBDB
         db = eDVBDB.getInstance()
-        db.reloadServicelist()
         db.reloadBouquets()
         return True
     except Exception:
         return False
 
 
-def _update_single_source(src, cfg):
+def _update_single_source(src, cfg, defer_side_effects=True):
     mode = src.get("mode", "xtream")
     if mode == "xtream":
         channels, detected_xmltv = _fetch_xtream(src)
@@ -540,16 +604,17 @@ def _update_single_source(src, cfg):
     ns_hex = bq.get("namespace_hex", "EEEE0000")
     onid_hex = bq.get("onid_hex", "1")
     slug = _slugify(src.get("id") or src.get("name"), "mizou_iptv")
-    bname = src.get("name") or "Mizou IPTV"
+    bname = _clean_bouquet_label(src.get("name") or "Mizou IPTV")
     layout = bq.get("layout", "single_marked")
     add_markers = bq.get("add_group_markers", True)
 
     grouped = {}
     for ch in channels:
-        key = "%s|%d" % (ch.get("tvg_id") or ch.get("name"), ch["order"])
+        ch["name"] = _clean_bouquet_label(ch.get("name") or ("Channel %d" % ch["order"]))
+        key = "%s|%d" % (ch.get("tvg_id") or ch["name"], ch["order"])
         ch["stream_ref"] = _build_ref(stype, key, ch["order"], ns_hex, onid_hex)
         ch["epg_ref"] = _build_ref("1", key, ch["order"], ns_hex, onid_hex)
-        gname = selected_cats.get(ch["group"], ch["group"])
+        gname = _clean_bouquet_label(selected_cats.get(ch["group"], ch["group"])) or "General"
         grouped.setdefault(gname, []).append(ch)
 
     written_bouquets = []
@@ -561,8 +626,7 @@ def _update_single_source(src, cfg):
                 enc_url = ch["url"].replace(":", "%3a").replace(" ", "%20")
                 out_lines.append("#SERVICE %s%s:%s" % (ch["stream_ref"], enc_url, ch["name"]))
                 out_lines.append("#DESCRIPTION %s" % ch["name"])
-            with io.open(os.path.join(ENIGMA2_DIR, fn), "w", encoding="utf-8") as f:
-                f.write((u"\n".join(out_lines) + u"\n"))
+            _atomic_write_utf8(os.path.join(ENIGMA2_DIR, fn), "\n".join(out_lines) + "\n")
             written_bouquets.append(fn)
     else:
         fn = "userbouquet.%s.tv" % slug
@@ -575,8 +639,7 @@ def _update_single_source(src, cfg):
                 enc_url = ch["url"].replace(":", "%3a").replace(" ", "%20")
                 out_lines.append("#SERVICE %s%s:%s" % (ch["stream_ref"], enc_url, ch["name"]))
                 out_lines.append("#DESCRIPTION %s" % ch["name"])
-        with io.open(os.path.join(ENIGMA2_DIR, fn), "w", encoding="utf-8") as f:
-            f.write((u"\n".join(out_lines) + u"\n"))
+        _atomic_write_utf8(os.path.join(ENIGMA2_DIR, fn), "\n".join(out_lines) + "\n")
         written_bouquets.append(fn)
 
     _register_bouquets(written_bouquets)
@@ -586,14 +649,18 @@ def _update_single_source(src, cfg):
     picon_cfg = cfg.get("picons", {})
     p_ok, p_fail = (0, 0)
     if picon_cfg.get("auto_download_on_update", True):
-        p_ok, p_fail = download_picons(channels, picon_cfg)
+        if defer_side_effects:
+            # Download picons in background thread so channel list opens instantly
+            download_picons_async(channels, picon_cfg, max_seconds=25)
+        else:
+            p_ok, p_fail = download_picons(channels, picon_cfg, max_seconds=25)
 
     src["channel_count"] = len(channels)
     src["last_updated"] = time.strftime("%Y-%m-%d %H:%M")
     return {"channels": len(channels), "bouquets": len(written_bouquets), "picons_ok": p_ok, "picons_fail": p_fail}
 
 
-def run_update(source_id=None):
+def run_update(source_id=None, skip_reload=False, defer_side_effects=True):
     cfg = load_config()
     sources = cfg.get("sources") or []
     targets = [s for s in sources if s.get("id") == source_id] if source_id else sources
@@ -602,14 +669,14 @@ def run_update(source_id=None):
 
     totals = {"channels": 0, "bouquets": 0, "picons_ok": 0, "picons_fail": 0}
     for src in targets:
-        res = _update_single_source(src, cfg)
+        res = _update_single_source(src, cfg, defer_side_effects=defer_side_effects)
         for k in totals:
             totals[k] += res[k]
 
     save_config(cfg)
-    if cfg.get("schedule", {}).get("reload_bouquets", True):
+    if not skip_reload and cfg.get("schedule", {}).get("reload_bouquets", True):
         reload_enigma2_bouquets()
-    trigger_epg_pro_refresh(cfg)
+    trigger_epg_pro_refresh(cfg, background=defer_side_effects)
     return totals
 
 

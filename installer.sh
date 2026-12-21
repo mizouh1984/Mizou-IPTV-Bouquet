@@ -12,10 +12,18 @@ CONF_FILE="/etc/enigma2/mizou_iptv_config.json"
 echo "[1/4] Preparing directories..."
 mkdir -p "$PLUGIN_DIR" /etc/enigma2/epgpro /usr/share/enigma2/picon
 
-echo "[2/4] Downloading plugin files & icon from GitHub..."
+echo "[2/4] Downloading plugin files & icon from GitHub (v2.0.2)..."
+TS="$(date +%s)"
 for f in __init__.py plugin.py converter.py epg_bridge.py picon_downloader.py web_server.py updater.py plugin.png plugin_fhd.png; do
-  wget -q --no-check-certificate "$RAW_BASE/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet/$f" -O "$PLUGIN_DIR/$f" || true
+  if wget -q --no-check-certificate "$RAW_BASE/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet/$f?t=$TS" -O "$PLUGIN_DIR/$f.tmp" && [ -s "$PLUGIN_DIR/$f.tmp" ]; then
+    mv -f "$PLUGIN_DIR/$f.tmp" "$PLUGIN_DIR/$f"
+    rm -f "$PLUGIN_DIR/${f%.py}.pyc" "$PLUGIN_DIR/${f%.py}.pyo" 2>/dev/null || true
+  else
+    rm -f "$PLUGIN_DIR/$f.tmp" 2>/dev/null || true
+    echo "  ! Warning: could not download $f"
+  fi
 done
+rm -rf "$PLUGIN_DIR/__pycache__" 2>/dev/null || true
 
 if [ ! -f "$CONF_FILE" ]; then
   echo "[3/4] Creating default configuration..."

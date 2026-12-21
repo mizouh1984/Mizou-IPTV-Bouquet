@@ -1,18 +1,23 @@
 # -*- coding: utf-8 -*-
 """
-Automatic Picon (Channel Logo) Downloader for Enigma2
-Supports Service Reference naming (4097_0_1_...) and SNP naming.
+Fast Non-Blocking Picon (Channel Logo) Downloader for Enigma2.
+Uses short timeouts, a global time budget, and a dead-host circuit breaker
+so slow logo servers never freeze the channel list.
 """
 from __future__ import print_function
 import os
 import re
+import threading
+import time
 
 try:
     from urllib.request import Request, urlopen
+    from urllib.parse import urlparse
 except ImportError:
     from urllib2 import Request, urlopen
+    from urlparse import urlparse
 
-UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.0.1)"
+UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.0.2)"
 
 
 def normalize_snp(name):
@@ -27,7 +32,14 @@ def get_picon_filename(ch, naming="service_ref"):
     return "%s.png" % ref.replace(":", "_")
 
 
-def _download_file(url, dest_path, timeout=8):
+def _host_of(url):
+    try:
+        return (urlparse(url).netloc or "").lower()
+    except Exception:
+        return ""
+
+
+def _download_file(url, dest_path, timeout=3):
     if not url or not (url.startswith("http://") or url.startswith("https://")):
         return False
     try:
@@ -45,14 +57,15 @@ def _download_file(url, dest_path, timeout=8):
     return False
 
 
-def download_picons(channels, picon_cfg):
+def download_picons(channels, picon_cfg, max_seconds=20):
     if not picon_cfg.get("enabled", True):
         return (0, 0)
 
     target_dir = picon_cfg.get("target_path", "/usr/share/enigma2/picon")
     naming = picon_cfg.get("naming", "service_ref")
     overwrite = picon_cfg.get("overwrite_existing", False)
-    timeout = int(picon_cfg.get("timeout_seconds", 8))
+    # Clamp timeout to 3s max so dead logos cannot block Enigma2
+    timeout = min(max(int(picon_cfg.get("timeout_seconds", 3) or 3), 1), 3)
     fallback_repo = (picon_cfg.get("fallback_repo_url") or "").rstrip("/")
 
     if not os.path.isdir(target_dir):
@@ -63,8 +76,12 @@ def download_picons(channels, picon_cfg):
 
     ok_count = 0
     skip_or_fail = 0
+    started = time.time()
+    host_failures = {}
 
     for ch in channels:
+        if max_seconds and (time.time() - started) > max_seconds:
+            break
         fname = get_picon_filename(ch, naming)
         dest = os.path.join(target_dir, fname)
         if os.path.isfile(dest) and not overwrite:
@@ -72,9 +89,20 @@ def download_picons(channels, picon_cfg):
             continue
 
         logo_url = ch.get("logo") or ""
-        downloaded = _download_file(logo_url, dest, timeout=timeout)
+        downloaded = False
+        if logo_url:
+            host = _host_of(logo_url)
+            if host_failures.get(host, 0) < 2:
+                downloaded = _download_file(logo_url, dest, timeout=timeout)
+                if not downloaded and host:
+                    host_failures[host] = host_failures.get(host, 0) + 1
+
         if not downloaded and fallback_repo:
-            downloaded = _download_file("%s/%s" % (fallback_repo, fname), dest, timeout=timeout)
+            fb_host = _host_of(fallback_repo)
+            if host_failures.get(fb_host, 0) < 2:
+                downloaded = _download_file("%s/%s" % (fallback_repo, fname), dest, timeout=timeout)
+                if not downloaded and fb_host:
+                    host_failures[fb_host] = host_failures.get(fb_host, 0) + 1
 
         if downloaded:
             ok_count += 1
@@ -82,3 +110,10 @@ def download_picons(channels, picon_cfg):
             skip_or_fail += 1
 
     return (ok_count, skip_or_fail)
+
+
+def download_picons_async(channels, picon_cfg, max_seconds=30):
+    t = threading.Thread(target=download_picons, args=(list(channels), dict(picon_cfg), max_seconds))
+    t.daemon = True
+    t.start()
+    return t

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds an Enigma2 .ipk installer package locally (Linux/macOS)
 set -e
-VERSION="2.0.1"
+VERSION="2.0.2"
 PKG_NAME="enigma2-plugin-extensions-mizouiptvbouquet_${VERSION}_all.ipk"
 BUILD_DIR="./_ipk_build"
 

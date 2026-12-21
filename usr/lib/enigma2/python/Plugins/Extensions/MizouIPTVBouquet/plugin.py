@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.1)
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.0.2)
 - Opens directly to your Bouquets list
 - Green button: Add Server / Playlist (stacked Host -> Username -> Password)
 - Blue button: PC Web Config Panel (http://<BOX_IP>:8099)
@@ -25,6 +25,12 @@ from Components.config import (
     getConfigListEntry,
 )
 from enigma import eTimer
+import threading
+
+try:
+    from Screens.Standby import TryQuitMainloop
+except ImportError:
+    TryQuitMainloop = None
 
 from .converter import (
     load_config,
@@ -33,6 +39,7 @@ from .converter import (
     upsert_source,
     delete_source,
     run_update,
+    reload_enigma2_bouquets,
     sync_cron_job,
     _slugify,
 )
@@ -42,20 +49,75 @@ from .updater import check_for_update, apply_update, get_current_version
 _AUTO_TIMER = None
 
 
+class _MainThreadJobRunner(object):
+    """Runs blocking network jobs in a daemon thread while polling via a MAIN-THREAD eTimer.
+    Avoids creating eTimer inside worker threads (which silently fails on OpenATV/OpenPLi!)."""
+    def __init__(self):
+        self._timer = eTimer()
+        self._pending = None
+        self._on_done = None
+        self._on_error = None
+        self._busy = False
+        try:
+            self._timer.callback.append(self._poll)
+        except AttributeError:
+            self._timer.timeout.get().append(self._poll)
+
+    def start(self, worker, on_done=None, on_error=None):
+        if self._busy:
+            return False
+        self._busy = True
+        self._pending = None
+        self._on_done = on_done
+        self._on_error = on_error
+
+        def _target():
+            try:
+                res = worker()
+                self._pending = ("ok", res)
+            except Exception as exc:
+                self._pending = ("err", exc)
+
+        th = threading.Thread(target=_target)
+        th.daemon = True
+        th.start()
+        self._timer.start(250, False)
+        return True
+
+    def stop(self):
+        try:
+            self._timer.stop()
+        except Exception:
+            pass
+
+    def _poll(self):
+        if self._pending is None:
+            return
+        status, payload = self._pending
+        self._pending = None
+        self._busy = False
+        self.stop()
+        if status == "ok" and self._on_done:
+            self._on_done(payload)
+        elif status == "err" and self._on_error:
+            self._on_error(payload)
+
+
 class MizouIPTVAddScreen(ConfigListScreen, Screen):
     skin = """
     <screen name="MizouIPTVAddScreen" position="center,center" size="820,480" title="Add Server / Playlist — Mizou IPTV Bouquet">
       <widget name="config" position="30,30" size="760,320" itemHeight="40" scrollbarMode="showOnDemand" />
       <widget name="hint" position="30,360" size="760,40" font="Regular;18" foregroundColor="#8ea3b8" />
-      <widget source="key_red" render="Label" position="30,415" size="180,44" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="230,415" size="250,44" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
-      <widget source="key_yellow" render="Label" position="500,415" size="290,44" font="Regular;20" halign="center" valign="center" backgroundColor="#a08500" />
+      <widget source="key_red" render="Label" position="30,415" size="160,44" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
+      <widget source="key_green" render="Label" position="210,415" size="330,44" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
+      <widget source="key_yellow" render="Label" position="560,415" size="230,44" font="Regular;20" halign="center" valign="center" backgroundColor="#a08500" />
     </screen>
     """
 
     def __init__(self, session, existing=None):
         Screen.__init__(self, session)
         self.existing = existing or {}
+        self._job = _MainThreadJobRunner()
         self.cfg_name = ConfigText(default=str(self.existing.get("name") or "My IPTV"), fixed_size=False)
         self.cfg_mode = ConfigSelection(
             default=str(self.existing.get("mode") or "xtream"),
@@ -73,18 +135,22 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
         self.list = []
         ConfigListScreen.__init__(self, self.list, session=session, on_change=self._rebuild)
-        self["hint"] = Label("Tip: Press Blue on the main screen to type these details from your PC browser.")
+        self["hint"] = Label("Press Green (Download Channels) to save & fetch channels immediately.")
         self["key_red"] = StaticText("Cancel")
-        self["key_green"] = StaticText("Save & Update")
+        self["key_green"] = StaticText("Download Channels")
         self["key_yellow"] = StaticText("Save Only")
         self["actions"] = ActionMap(["ColorActions", "SetupActions", "CancelActions"], {
-            "cancel": self.close,
-            "red": self.close,
+            "cancel": self._cancel,
+            "red": self._cancel,
             "green": self.saveAndUpdate,
             "ok": self.saveAndUpdate,
             "yellow": self.saveOnly,
         }, -1)
         self._rebuild()
+
+    def _cancel(self):
+        self._job.stop()
+        self.close()
 
     def _rebuild(self):
         entries = [
@@ -106,7 +172,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
     def _collect(self):
         name = self.cfg_name.value.strip() or "My IPTV"
         return {
-            "id": self.existing.get("id") or _slugify(name),
+            "id": self.existing.get("id") or "",
             "name": name,
             "mode": self.cfg_mode.value,
             "server": self.cfg_server.value.strip(),
@@ -120,22 +186,37 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
     def saveOnly(self):
         entry = self._collect()
         upsert_source(entry)
+        self._job.stop()
         self.close(True)
 
     def saveAndUpdate(self):
         entry = self._collect()
-        upsert_source(entry)
-        try:
-            res = run_update(entry["id"])
-            msg = "Saved & updated %d channels.\nPicons OK: %d | EPG Pro Mizou1984 synced." % (res["channels"], res["picons_ok"])
+        saved = upsert_source(entry)
+        self.existing = saved
+        self["hint"].setText("Downloading channels from server... Please wait.")
+
+        def _done(res):
+            reload_enigma2_bouquets()
+            msg = "Loaded %d channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
+                res["channels"], saved.get("name") or "bouquet"
+            )
             self.session.openWithCallback(lambda *_: self.close(True), MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
-        except Exception as exc:
-            self.session.open(MessageBox, "Saved, but update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+
+        def _err(exc):
+            self["hint"].setText("Failed: %s" % str(exc)[:90])
+            self.session.open(
+                MessageBox,
+                "Saved, but could not download channels:\n%s\n\nCheck /tmp/mizou_iptv.log" % exc,
+                MessageBox.TYPE_ERROR,
+                timeout=12,
+            )
+
+        self._job.start(lambda: run_update(saved["id"], skip_reload=True, defer_side_effects=True), _done, _err)
 
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     skin = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="840,540" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.1">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="840,540" title="Settings (MENU) — Mizou IPTV Bouquet v2.0.2">
       <widget name="config" position="30,30" size="780,410" itemHeight="38" scrollbarMode="showOnDemand" />
       <widget source="key_red" render="Label" position="30,465" size="180,45" font="Regular;20" halign="center" valign="center" backgroundColor="#9f1313" />
       <widget source="key_green" render="Label" position="230,465" size="250,45" font="Regular;20" halign="center" valign="center" backgroundColor="#1f771f" />
@@ -145,6 +226,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
     def __init__(self, session):
         Screen.__init__(self, session)
+        self._job = _MainThreadJobRunner()
         cfg = load_config()
         bq = cfg["bouquet"]
         epg = cfg["epg_pro_mizou1984"]
@@ -201,16 +283,23 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         self["key_green"] = StaticText("Save Settings")
         self["key_yellow"] = StaticText("Auto-Update Plugin")
         self["actions"] = ActionMap(["ColorActions", "SetupActions", "CancelActions"], {
-            "cancel": self.close,
-            "red": self.close,
+            "cancel": self._cancel,
+            "red": self._cancel,
             "green": self.save,
             "ok": self.save,
             "yellow": self.runAutoUpdate,
         }, -1)
 
+    def _cancel(self):
+        self._job.stop()
+        self.close()
+
+    def _restartGuiPrompt(self, answer):
+        if answer and TryQuitMainloop is not None:
+            self.session.open(TryQuitMainloop, 3)
+
     def runAutoUpdate(self):
-        try:
-            info = check_for_update()
+        def _checked(info):
             if not info.get("has_update"):
                 self.session.open(
                     MessageBox,
@@ -223,18 +312,20 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             def _do_install(answer):
                 if not answer:
                     return
-                try:
-                    res = apply_update()
-                    self.session.open(
+                started = self._job.start(
+                    apply_update,
+                    lambda res: self.session.openWithCallback(
+                        self._restartGuiPrompt,
                         MessageBox,
-                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI to apply." % (
+                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
                             res["current"], res["latest"], res["updated_files"]
                         ),
-                        MessageBox.TYPE_INFO,
-                        timeout=10,
-                    )
-                except Exception as exc:
-                    self.session.open(MessageBox, "Auto-update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+                        MessageBox.TYPE_YESNO,
+                    ),
+                    lambda exc: self.session.open(MessageBox, "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12),
+                )
+                if not started:
+                    self.session.open(MessageBox, "Another task is still running. Please wait and try again.", MessageBox.TYPE_INFO, timeout=5)
 
             self.session.openWithCallback(
                 _do_install,
@@ -244,8 +335,14 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
                 ),
                 MessageBox.TYPE_YESNO,
             )
-        except Exception as exc:
-            self.session.open(MessageBox, "Could not check for updates: %s" % exc, MessageBox.TYPE_ERROR, timeout=8)
+
+        started = self._job.start(
+            check_for_update,
+            _checked,
+            lambda exc: self.session.open(MessageBox, "Could not check for updates: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=10),
+        )
+        if not started:
+            self.session.open(MessageBox, "Another task is still running. Please wait.", MessageBox.TYPE_INFO, timeout=4)
 
     def save(self):
         cfg = load_config()
@@ -265,43 +362,57 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         cfg["auto_update"]["auto_check_on_start"] = self.c_upd_check.value
         save_config(cfg)
         sync_cron_job(cfg)
+        self._job.stop()
         self.session.openWithCallback(lambda *_: self.close(), MessageBox, "Settings saved & Cron updated.", MessageBox.TYPE_INFO, timeout=5)
 
 
 class MizouIPTVBouquetScreen(Screen):
     skin = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="860,520" title="Mizou IPTV Bouquet v2.0.1 — Bouquets">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="860,520" title="Mizou IPTV Bouquet v2.0.2 — Bouquets">
       <widget name="header" position="30,20" size="800,34" font="Regular;20" foregroundColor="#38bdf8" />
       <widget name="bouquets" position="30,65" size="800,320" itemHeight="44" scrollbarMode="showOnDemand" />
       <widget name="footer" position="30,395" size="800,34" font="Regular;18" foregroundColor="#8ea3b8" />
       <widget source="key_red" render="Label" position="30,445" size="150,45" font="Regular;19" halign="center" valign="center" backgroundColor="#9f1313" />
-      <widget source="key_green" render="Label" position="195,445" size="210,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1f771f" />
-      <widget source="key_yellow" render="Label" position="420,445" size="195,45" font="Regular;19" halign="center" valign="center" backgroundColor="#a08500" />
-      <widget source="key_blue" render="Label" position="630,445" size="200,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1d4ed8" />
+      <widget source="key_green" render="Label" position="195,445" size="195,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1f771f" />
+      <widget source="key_yellow" render="Label" position="405,445" size="225,45" font="Regular;19" halign="center" valign="center" backgroundColor="#a08500" />
+      <widget source="key_blue" render="Label" position="645,445" size="185,45" font="Regular;19" halign="center" valign="center" backgroundColor="#1d4ed8" />
     </screen>
     """
 
     def __init__(self, session):
         Screen.__init__(self, session)
         self.sources = []
-        self["header"] = Label("Mizou IPTV Bouquets v%s (OK: Update · MENU: Settings · INFO: Auto-Update)" % get_current_version())
+        self._job = _MainThreadJobRunner()
+        self._update_job = _MainThreadJobRunner()
+        self["header"] = Label("Mizou IPTV v%s (OK/Yellow: Load Channels · 0: Edit · MENU: Settings · INFO: Update)" % get_current_version())
         self["bouquets"] = MenuList([])
         self["footer"] = Label("")
         self["key_red"] = StaticText("Delete")
         self["key_green"] = StaticText("Add Server")
-        self["key_yellow"] = StaticText("Edit / Update")
+        self["key_yellow"] = StaticText("Load Channels")
         self["key_blue"] = StaticText("PC Web Entry")
-        self["actions"] = ActionMap(["ColorActions", "OkCancelActions", "MenuActions", "EPGSelectActions"], {
-            "cancel": self.close,
+        self["actions"] = ActionMap(["ColorActions", "OkCancelActions", "MenuActions", "EPGSelectActions", "NumberActions"], {
+            "cancel": self._close,
             "ok": self.updateSelected,
             "green": self.openAdd,
-            "yellow": self.openEdit,
+            "yellow": self.updateSelected,
             "red": self.deleteSelected,
             "blue": self.showWebUrl,
             "menu": self.openSettings,
             "info": self.autoUpdatePlugin,
+            "0": self.openEdit,
         }, -1)
         self.refreshList()
+        try:
+            if load_config().get("auto_update", {}).get("auto_check_on_start", False):
+                self._checkUpdateSilent()
+        except Exception:
+            pass
+
+    def _close(self):
+        self._job.stop()
+        self._update_job.stop()
+        self.close()
 
     def refreshList(self):
         self.sources = get_sources()
@@ -318,7 +429,7 @@ class MizouIPTVBouquetScreen(Screen):
         self["bouquets"].setList(items)
         url = get_web_server_url()
         self["footer"].setText(
-            ("PC Entry: %s  |  MENU: Settings  |  INFO: Auto-Update" % url) if url else "Blue: PC Web Entry  |  MENU: Settings  |  INFO: Auto-Update"
+            ("PC Entry: %s  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update" % url) if url else "Blue: PC Web  |  0: Edit  |  MENU: Settings  |  INFO: Auto-Update"
         )
 
     def _current(self):
@@ -343,15 +454,28 @@ class MizouIPTVBouquetScreen(Screen):
         if not src:
             self.openAdd()
             return
-        try:
-            res = run_update(src["id"])
-            msg = "Updated %s: %d channels.\nPicons OK: %d | EPG Pro Mizou1984 synced." % (
-                src.get("name"), res["channels"], res["picons_ok"]
+        self["footer"].setText("Downloading channels for %s... Please wait." % (src.get("name") or "bouquet"))
+
+        def _done(res):
+            reload_enigma2_bouquets()
+            self.refreshList()
+            msg = "Loaded %d channels for %s!\nPicons & EPG Pro Mizou1984 syncing in background." % (
+                res["channels"], src.get("name")
             )
             self.session.open(MessageBox, msg, MessageBox.TYPE_INFO, timeout=7)
+
+        def _err(exc):
             self.refreshList()
-        except Exception as exc:
-            self.session.open(MessageBox, "Update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+            self.session.open(
+                MessageBox,
+                "Could not load channels for %s:\n%s\n\nCheck /tmp/mizou_iptv.log" % (src.get("name"), exc),
+                MessageBox.TYPE_ERROR,
+                timeout=12,
+            )
+
+        started = self._job.start(lambda: run_update(src["id"], skip_reload=True, defer_side_effects=True), _done, _err)
+        if not started:
+            self["footer"].setText("Channel download already running...")
 
     def deleteSelected(self):
         src = self._current()
@@ -376,9 +500,21 @@ class MizouIPTVBouquetScreen(Screen):
         except Exception as exc:
             self.session.open(MessageBox, "Could not start PC Web Panel: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
 
+    def _restartGuiPrompt(self, answer):
+        if answer and TryQuitMainloop is not None:
+            self.session.open(TryQuitMainloop, 3)
+
+    def _checkUpdateSilent(self):
+        def _found(info):
+            if info.get("has_update"):
+                self["footer"].setText("Update v%s available! Press INFO to auto-update." % info["latest"])
+        self._update_job.start(check_for_update, _found)
+
     def autoUpdatePlugin(self):
-        try:
-            info = check_for_update()
+        self["footer"].setText("Checking GitHub for updates...")
+
+        def _checked(info):
+            self.refreshList()
             if not info.get("has_update"):
                 self.session.open(
                     MessageBox,
@@ -391,18 +527,28 @@ class MizouIPTVBouquetScreen(Screen):
             def _do_install(answer):
                 if not answer:
                     return
-                try:
-                    res = apply_update()
-                    self.session.open(
-                        MessageBox,
-                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI to apply." % (
-                            res["current"], res["latest"], res["updated_files"]
+                self["footer"].setText("Downloading & verifying v%s..." % info["latest"])
+                started = self._update_job.start(
+                    apply_update,
+                    lambda res: (
+                        self["header"].setText("Mizou IPTV v%s (Restart GUI to finish update)" % res["latest"]),
+                        self.refreshList(),
+                        self.session.openWithCallback(
+                            self._restartGuiPrompt,
+                            MessageBox,
+                            "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
+                                res["current"], res["latest"], res["updated_files"]
+                            ),
+                            MessageBox.TYPE_YESNO,
                         ),
-                        MessageBox.TYPE_INFO,
-                        timeout=10,
-                    )
-                except Exception as exc:
-                    self.session.open(MessageBox, "Auto-update failed: %s" % exc, MessageBox.TYPE_ERROR, timeout=10)
+                    ),
+                    lambda exc: (
+                        self.refreshList(),
+                        self.session.open(MessageBox, "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12),
+                    ),
+                )
+                if not started:
+                    self["footer"].setText("Update already running...")
 
             self.session.openWithCallback(
                 _do_install,
@@ -412,15 +558,30 @@ class MizouIPTVBouquetScreen(Screen):
                 ),
                 MessageBox.TYPE_YESNO,
             )
-        except Exception as exc:
-            self.session.open(MessageBox, "Could not check for updates: %s" % exc, MessageBox.TYPE_ERROR, timeout=8)
+
+        started = self._update_job.start(
+            check_for_update,
+            _checked,
+            lambda exc: (
+                self.refreshList(),
+                self.session.open(MessageBox, "Could not check for updates: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=10),
+            ),
+        )
+        if not started:
+            self["footer"].setText("Update check already running...")
+
+
+_BOOT_JOB = None
 
 
 def _background_tick():
-    try:
-        run_update()
-    except Exception:
-        pass
+    global _BOOT_JOB
+    if _BOOT_JOB is None:
+        _BOOT_JOB = _MainThreadJobRunner()
+    _BOOT_JOB.start(
+        lambda: run_update(skip_reload=True, defer_side_effects=True),
+        lambda _res: reload_enigma2_bouquets(),
+    )
 
 
 def on_autostart(reason, **kwargs):

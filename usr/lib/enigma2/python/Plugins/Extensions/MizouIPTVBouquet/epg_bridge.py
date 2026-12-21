@@ -103,15 +103,11 @@ def write_epg_mappings(channels, slug, bouquet_name, xmltv_url, cfg):
     return written
 
 
-def trigger_epg_pro_refresh(cfg):
-    """Attempt to notify EPG Pro Mizou1984 (or EPGImport fallback) to reload EPG."""
-    if not cfg.get("epg_pro_mizou1984", {}).get("auto_trigger_after_update", True):
-        return False
-
+def _run_epg_refresh_worker(cfg):
     try:
         from Plugins.Extensions.EPGProMizou1984.plugin import start_epg_update
         start_epg_update()
-        return True
+        return
     except Exception:
         pass
 
@@ -119,7 +115,7 @@ def trigger_epg_pro_refresh(cfg):
         from Plugins.Extensions.EPGProMizou1984 import epg_engine
         if hasattr(epg_engine, "run_import"):
             epg_engine.run_import()
-            return True
+            return
     except Exception:
         pass
 
@@ -130,7 +126,22 @@ def trigger_epg_pro_refresh(cfg):
             try:
                 with open(marker, "w") as f:
                     f.write("refresh\n")
-                return True
+                return
             except Exception:
                 pass
-    return False
+
+
+def trigger_epg_pro_refresh(cfg, background=True):
+    """Notify EPG Pro Mizou1984 without ever blocking the Enigma2 GUI or channel list."""
+    if not cfg.get("epg_pro_mizou1984", {}).get("auto_trigger_after_update", True):
+        return False
+
+    if background:
+        import threading
+        t = threading.Thread(target=_run_epg_refresh_worker, args=(cfg,))
+        t.daemon = True
+        t.start()
+        return True
+
+    _run_epg_refresh_worker(cfg)
+    return True
