@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.1.0)
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.1.1)
 - Auto-detected Full HD (1920x1080) & HD (1280x720) skins
 - Redesigned card-style Server/Bouquet list with status bar, mode badge & host subtitle
 - Automatic update notification popup when opening the plugin
@@ -394,11 +394,16 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
         self.existing = existing if isinstance(existing, dict) else {}
         self._job = _MainThreadJobRunner()
         mode_choices = [("xtream", "Xtream Codes (Server / User / Pass)"), ("m3u_url", "M3U / M3U8 URL")]
+        role_choices = [("primary", "Primary Server (أساسي)"), ("backup", "Backup Fallback Server (احتياطي)")]
         out_choices = [("ts", "MPEG-TS (.ts)"), ("m3u8", "HLS (.m3u8)")]
         self.cfg_name = ConfigText(default=_safe_str(self.existing.get("name"), "My IPTV"), fixed_size=False)
         self.cfg_mode = ConfigSelection(
             default=_safe_choice(self.existing.get("mode"), mode_choices, "xtream"),
             choices=mode_choices,
+        )
+        self.cfg_role = ConfigSelection(
+            default=_safe_choice(self.existing.get("role"), role_choices, "primary"),
+            choices=role_choices,
         )
         # Stacked fields: Server/Host -> Username -> Password
         self.cfg_server = ConfigText(default=_safe_str(self.existing.get("server"), "http://"), fixed_size=False)
@@ -445,6 +450,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
             entries = [
                 getConfigListEntry("Bouquet Name (اسم الباقة)", self.cfg_name),
                 getConfigListEntry("Source Type (النوع)", self.cfg_mode),
+                getConfigListEntry("Server Role (أساسي / احتياطي)", self.cfg_role),
             ]
             if self.cfg_mode.value == "xtream":
                 entries.extend([
@@ -467,6 +473,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
             "id": self.existing.get("id") or "",
             "name": name,
             "mode": self.cfg_mode.value,
+            "role": self.cfg_role.value,
             "server": self.cfg_server.value.strip(),
             "username": self.cfg_user.value.strip(),
             "password": self.cfg_pass.value,
@@ -508,7 +515,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1600,116" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,116" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,18" size="200,80" alphatest="blend" />
@@ -521,7 +528,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1060,76" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,76" size="1060,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="20,18" size="100,40" alphatest="blend" />
@@ -542,6 +549,9 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         cfg = load_config()
         bq = _safe_section(cfg, "bouquet")
         epg = _safe_section(cfg, "epg_pro_mizou1984")
+        tr = _safe_section(cfg, "epg_translator_ai")
+        cln = _safe_section(cfg, "stream_cleaner")
+        fav = _safe_section(cfg, "smart_favorites")
         pic = _safe_section(cfg, "picons")
         sch = _safe_section(cfg, "schedule")
         web = _safe_section(cfg, "web_server")
@@ -563,6 +573,11 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             ("service_ref", "Service Reference (4097_0_1_...)"),
             ("snp", "Channel Name (SNP)"),
         ]
+        probe_choices = [
+            ("sample", "Fast Sample Probe (Recommended)"),
+            ("full", "Full Stream Probe (Slower)"),
+            ("off", "Disabled"),
+        ]
 
         self.c_stype = ConfigSelection(default=_safe_choice(bq.get("stream_type"), stype_choices, "4097"), choices=stype_choices)
         self.c_layout = ConfigSelection(default=_safe_choice(bq.get("layout"), layout_choices, "single_marked"), choices=layout_choices)
@@ -572,6 +587,13 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
         self.c_epg_on = ConfigYesNo(default=bool(epg.get("enabled", True)))
         self.c_epg_dir = ConfigText(default=_safe_str(epg.get("data_dir"), "/etc/enigma2/epgpro"), fixed_size=False)
         self.c_epg_trig = ConfigYesNo(default=bool(epg.get("auto_trigger_after_update", True)))
+        self.c_sqlite_on = ConfigYesNo(default=bool(epg.get("shared_sqlite_enabled", True)))
+        self.c_sqlite_path = ConfigText(default=_safe_str(epg.get("shared_sqlite_path"), "/etc/enigma2/epgpro/mizou_epg_bridge.db"), fixed_size=False)
+        self.c_tr_on = ConfigYesNo(default=bool(tr.get("enabled", True)))
+        self.c_probe_mode = ConfigSelection(default=_safe_choice(cln.get("probe_mode"), probe_choices, "sample"), choices=probe_choices)
+        self.c_unified_on = ConfigYesNo(default=bool(cln.get("unified_fallback_enabled", True)))
+        self.c_fav_on = ConfigYesNo(default=bool(fav.get("enabled", True)))
+        self.c_fav_kw = ConfigText(default=_safe_str(fav.get("keywords"), "beIN, MBC, SSC, Canal+"), fixed_size=False)
         self.c_pic_on = ConfigYesNo(default=bool(pic.get("enabled", True)))
         self.c_pic_dir = ConfigText(default=_safe_str(pic.get("target_path"), "/usr/share/enigma2/picon"), fixed_size=False)
         self.c_pic_name = ConfigSelection(default=_safe_choice(pic.get("naming"), pic_name_choices, "service_ref"), choices=pic_name_choices)
@@ -588,6 +610,13 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             getConfigListEntry("EPG Pro Mizou1984 Enabled", self.c_epg_on),
             getConfigListEntry("EPG Pro Data Directory", self.c_epg_dir),
             getConfigListEntry("Trigger EPG Refresh After Update", self.c_epg_trig),
+            getConfigListEntry("Shared SQLite Bridge (EPG Pro + AI)", self.c_sqlite_on),
+            getConfigListEntry("Shared SQLite DB Path", self.c_sqlite_path),
+            getConfigListEntry("EPG Translator AI mizou1984 Link", self.c_tr_on),
+            getConfigListEntry("Dead Stream Auto-Cleaner", self.c_probe_mode),
+            getConfigListEntry("Unified Smart Fallback Bouquet", self.c_unified_on),
+            getConfigListEntry("Smart Favorites Bouquet", self.c_fav_on),
+            getConfigListEntry("Smart Favorites Keywords", self.c_fav_kw),
             getConfigListEntry("Auto-Download Picons (الشعارات)", self.c_pic_on),
             getConfigListEntry("Picon Folder Path", self.c_pic_dir),
             getConfigListEntry("Picon Naming Mode", self.c_pic_name),
@@ -683,6 +712,15 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
             cfg.setdefault("epg_pro_mizou1984", {})["enabled"] = self.c_epg_on.value
             cfg["epg_pro_mizou1984"]["data_dir"] = _safe_str(self.c_epg_dir.value, "/etc/enigma2/epgpro").strip()
             cfg["epg_pro_mizou1984"]["auto_trigger_after_update"] = self.c_epg_trig.value
+            cfg["epg_pro_mizou1984"]["shared_sqlite_enabled"] = self.c_sqlite_on.value
+            cfg["epg_pro_mizou1984"]["shared_sqlite_path"] = _safe_str(self.c_sqlite_path.value, "/etc/enigma2/epgpro/mizou_epg_bridge.db").strip()
+            cfg.setdefault("epg_translator_ai", {})["enabled"] = self.c_tr_on.value
+            cfg["epg_translator_ai"]["auto_trigger_after_update"] = self.c_tr_on.value
+            cfg.setdefault("stream_cleaner", {})["probe_mode"] = self.c_probe_mode.value
+            cfg["stream_cleaner"]["enabled"] = self.c_probe_mode.value != "off"
+            cfg["stream_cleaner"]["unified_fallback_enabled"] = self.c_unified_on.value
+            cfg.setdefault("smart_favorites", {})["enabled"] = self.c_fav_on.value
+            cfg["smart_favorites"]["keywords"] = _safe_str(self.c_fav_kw.value, "beIN, MBC, SSC, Canal+").strip()
             cfg.setdefault("picons", {})["enabled"] = self.c_pic_on.value
             cfg["picons"]["target_path"] = _safe_str(self.c_pic_dir.value, "/usr/share/enigma2/picon").strip()
             cfg["picons"]["naming"] = self.c_pic_name.value
@@ -700,7 +738,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
 class MizouIPTVBouquetScreen(Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1720,118" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,118" size="1720,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,19" size="200,80" alphatest="blend" />
@@ -722,7 +760,7 @@ class MizouIPTVBouquetScreen(Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.1.0" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1140,80" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,80" size="1140,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="24,20" size="100,40" alphatest="blend" />

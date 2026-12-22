@@ -31,6 +31,9 @@ from .converter import (
     upsert_source,
     delete_source,
     run_update,
+    rebuild_smart_bouquets,
+    sync_epg_now,
+    get_last_epg_status,
     sync_cron_job,
     _slugify,
 )
@@ -57,6 +60,9 @@ def _render_page(message="", error=""):
     sources = get_sources(cfg)
     bq = cfg.get("bouquet", {})
     epg = cfg.get("epg_pro_mizou1984", {})
+    tr = cfg.get("epg_translator_ai", {})
+    cln = cfg.get("stream_cleaner", {})
+    fav = cfg.get("smart_favorites", {})
     picon = cfg.get("picons", {})
     sched = cfg.get("schedule", {})
 
@@ -72,13 +78,15 @@ def _render_page(message="", error=""):
         sname = _esc(s.get("name") or sid)
         cnt_num = int(s.get("channel_count") or 0)
         cnt = _esc(cnt_num)
+        role_lbl = "احتياطي" if s.get("role") == "backup" else "أساسي"
+        role_cls = "badge-bkp" if s.get("role") == "backup" else "badge-pri"
         upd = _esc(s.get("last_updated") or "لم يتم التحديث")
         dot_cls = "dot-ok" if cnt_num > 0 else "dot-idle"
         ch_cls = "ch-ok" if cnt_num > 0 else "ch-zero"
         cards.append(
             '<div class="srv-card %s">'
             '<div class="srv-main">'
-            '<div class="srv-title"><span class="dot %s"></span><strong>%s</strong><span class="badge %s">%s</span></div>'
+            '<div class="srv-title"><span class="dot %s"></span><strong>%s</strong><span class="badge %s">%s</span><span class="badge %s">%s</span></div>'
             '<div class="srv-meta" dir="ltr">%s%s</div>'
             '</div>'
             '<div class="srv-stats">'
@@ -93,7 +101,7 @@ def _render_page(message="", error=""):
             '</div>'
             '</div>' % (
                 "card-ok" if cnt_num > 0 else "card-idle",
-                dot_cls, sname, badge_cls, mode_lbl,
+                dot_cls, sname, badge_cls, mode_lbl, role_cls, role_lbl,
                 _esc(safe_host),
                 (" · " + user) if is_xt and s.get("username") else "",
                 ch_cls, cnt, upd, sid, sid,
@@ -136,6 +144,8 @@ input,select{width:100%%;box-sizing:border-box;padding:10px 12px;border-radius:6
 .badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;letter-spacing:.4px}
 .badge-xt{background:#0284c733;color:#7dd3fc;border:1px solid #0284c766}
 .badge-m3u{background:#0f766e33;color:#5eead4;border:1px solid #0f766e66}
+.badge-pri{background:#14532d66;color:#86efac;border:1px solid #22c55e55}
+.badge-bkp{background:#78350f66;color:#fcd34d;border:1px solid #f59e0b55}
 .srv-stats{min-width:130px;text-align:left}
 .ch-num{font-family:ui-monospace,monospace;font-size:14px;font-weight:700}
 .ch-ok{color:#4ade80}.ch-zero{color:#fbbf24}
@@ -157,7 +167,7 @@ function toggleMode(v){
 <body><div class="wrap">
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
 <div>
-<h1>Mizou IPTV Bouquet <span class="sub mono">v2.1.0</span></h1>
+<h1>Mizou IPTV Bouquet <span class="sub mono">v2.1.1</span></h1>
 <div class="sub">واجهة إدارة السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
 </div>
 <form method="post" action="/self-update">
@@ -200,11 +210,54 @@ function toggleMode(v){
 <label>رابط قائمة M3U</label>
 <input type="text" dir="ltr" class="mono" name="m3u_url" placeholder="https://example.com/playlist.m3u">
 </div>
-<label><input type="checkbox" name="update_now" value="1" checked style="width:auto"> تحميل القنوات وربط EPG Pro Mizou1984 والشعارات فوراً</label>
+<label>دور السيرفر في الباقة الموحّدة الذكية</label>
+<select name="role">
+<option value="primary">أساسي (Primary — الأولوية الأولى)</option>
+<option value="backup">احتياطي (Backup — يُستخدم تلقائياً عند تعطل الأساسي)</option>
+</select>
+<label><input type="checkbox" name="update_now" value="1" checked style="width:auto"> تحميل القنوات وربط EPG Pro Mizou1984 وSQLite المشترك والشعارات فوراً</label>
 <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:14px">
 <button class="btn" style="margin-top:0;background:#16a34a;color:#fff" type="submit" name="update_now" value="1">حفظ وتحميل القنوات</button>
 <button class="btn" style="margin-top:0" type="submit" name="save_only" value="1">حفظ فقط</button>
 </div>
+</form>
+</div>
+
+<div class="card">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px">
+<h2 style="margin:0">الخصائص الذكية وربط SQLite المشترك</h2>
+<div style="display:flex;flex-wrap:wrap;gap:8px">
+<form method="post" action="/epg-sync" style="margin:0">
+<button class="btn-sm" style="background:#059669;border-color:#34d39966;padding:7px 14px" type="submit">مزامنة EPG الآن (eEPGCache)</button>
+</form>
+<form method="post" action="/smart-rebuild" style="margin:0">
+<button class="btn-sm" style="background:#0369a1;border-color:#38bdf866;padding:7px 14px" type="submit">إعادة بناء الباقة الموحّدة والمفضلة الذكية الآن</button>
+</form>
+</div>
+</div>
+<div class="sub">ربط تلقائي مع <strong>EPG Pro Mizou1984</strong> و<strong>EPG Translator AI mizou1984</strong>، استيراد مباشر للدليل إلى <code>eEPGCache</code>، مع مُصحّح الروابط الميتة، الباقة الموحّدة الذكية، والمفضلة بالكلمات المفتاحية.</div>
+<form method="post" action="/smart-settings">
+<div class="grid" style="margin-top:10px">
+<div><label>قاعدة بيانات SQLite المشتركة (EPG Pro + Translator AI)</label>
+<input type="text" dir="ltr" class="mono" name="shared_sqlite_path" value="%s"></div>
+<div><label>كلمات المفضلة الذكية (مفصولة بفاصلة)</label>
+<input type="text" dir="ltr" class="mono" name="fav_keywords" value="%s" placeholder="beIN, MBC, SSC, Canal+"></div>
+<div><label>فحص وتنظيف الروابط الميتة</label>
+<select name="probe_mode">
+<option value="sample" %s>عينة سريعة (موصى به)</option>
+<option value="full" %s>فحص شامل (أبطأ)</option>
+<option value="off" %s>إيقاف الفحص</option>
+</select></div>
+<div><label>اسم باقة المفضلة الذكية</label>
+<input type="text" name="fav_name" value="%s"></div>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:18px;margin-top:12px">
+<label style="margin:0"><input type="checkbox" name="shared_sqlite_enabled" value="1" %s style="width:auto"> تفعيل قاعدة SQLite المشتركة</label>
+<label style="margin:0"><input type="checkbox" name="translator_enabled" value="1" %s style="width:auto"> ربط EPG Translator AI mizou1984</label>
+<label style="margin:0"><input type="checkbox" name="unified_enabled" value="1" %s style="width:auto"> الباقة الموحّدة الذكية (Primary/Backup)</label>
+<label style="margin:0"><input type="checkbox" name="fav_enabled" value="1" %s style="width:auto"> استخراج المفضلة الذكية</label>
+</div>
+<button class="btn" type="submit">حفظ إعدادات الخصائص الذكية</button>
 </form>
 </div>
 
@@ -238,6 +291,16 @@ function toggleMode(v){
         notice_html,
         len(sources),
         cards_html,
+        _esc(epg.get("shared_sqlite_path") or "/etc/enigma2/epgpro/mizou_epg_bridge.db"),
+        _esc(fav.get("keywords") or "beIN, MBC, SSC, Canal+"),
+        "selected" if cln.get("probe_mode", "sample") == "sample" else "",
+        "selected" if cln.get("probe_mode") == "full" else "",
+        "selected" if cln.get("probe_mode") == "off" else "",
+        _esc(fav.get("bouquet_name") or "Mizou Smart Favorites"),
+        "checked" if epg.get("shared_sqlite_enabled", True) else "",
+        "checked" if tr.get("enabled", True) else "",
+        "checked" if cln.get("unified_fallback_enabled", True) else "",
+        "checked" if fav.get("enabled", True) else "",
         "selected" if str(bq.get("stream_type", "4097")) == "4097" else "",
         "selected" if str(bq.get("stream_type")) == "5002" else "",
         "selected" if str(bq.get("stream_type")) == "5001" else "",
@@ -301,6 +364,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "id": "",
                     "name": name,
                     "mode": mode,
+                    "role": "backup" if form.get("role") == "backup" else "primary",
                     "server": server,
                     "username": (form.get("username") or "").strip(),
                     "password": form.get("password") or "",
@@ -310,14 +374,58 @@ class _Handler(BaseHTTPRequestHandler):
                 msg = "تم حفظ الباقة: %s" % name
                 if form.get("save_only") != "1" and form.get("update_now") == "1":
                     res = run_update(entry["id"])
-                    msg += " (تم تحميل %d قناة وربط EPG Pro Mizou1984 والشعارات في الخلفية)" % res["channels"]
+                    msg += " (تم تحميل %d قناة، استبعاد %d ميت، مفضلة ذكية %d)" % (
+                        res["channels"], res.get("dead_removed", 0), res.get("favorites", 0)
+                    )
                 self._send_html(_render_page(message=msg))
+                return
+
+            if self.path == "/smart-settings":
+                cfg = load_config()
+                cfg.setdefault("epg_pro_mizou1984", {})["shared_sqlite_enabled"] = form.get("shared_sqlite_enabled") == "1"
+                cfg["epg_pro_mizou1984"]["shared_sqlite_path"] = (form.get("shared_sqlite_path") or "/etc/enigma2/epgpro/mizou_epg_bridge.db").strip()
+                cfg.setdefault("epg_translator_ai", {})["enabled"] = form.get("translator_enabled") == "1"
+                cfg["epg_translator_ai"]["auto_trigger_after_update"] = form.get("translator_enabled") == "1"
+                mode_val = form.get("probe_mode") or "sample"
+                cfg.setdefault("stream_cleaner", {})["probe_mode"] = mode_val if mode_val in ("sample", "full", "off") else "sample"
+                cfg["stream_cleaner"]["enabled"] = mode_val != "off"
+                cfg["stream_cleaner"]["unified_fallback_enabled"] = form.get("unified_enabled") == "1"
+                cfg.setdefault("smart_favorites", {})["enabled"] = form.get("fav_enabled") == "1"
+                cfg["smart_favorites"]["bouquet_name"] = (form.get("fav_name") or "Mizou Smart Favorites").strip()
+                cfg["smart_favorites"]["keywords"] = (form.get("fav_keywords") or "beIN, MBC, SSC, Canal+").strip()
+                save_config(cfg)
+                self._send_html(_render_page(message="تم حفظ إعدادات الخصائص الذكية وربط SQLite المشترك."))
+                return
+
+            if self.path == "/epg-sync":
+                st = sync_epg_now(background=False)
+                if st.get("ok"):
+                    self._send_html(_render_page(
+                        message="تمت مزامنة EPG: %d قناة مطابقة، %d برنامج مستورد، %d أُرسلت إلى eEPGCache." % (
+                            st.get("matched_channels", 0), st.get("events", 0), st.get("pushed_to_cache", 0)
+                        )
+                    ))
+                else:
+                    self._send_html(_render_page(error="تعذرت مزامنة EPG: %s" % (st.get("error") or "تحقق من رابط XMLTV")))
+                return
+
+            if self.path == "/smart-rebuild":
+                st = rebuild_smart_bouquets()
+                self._send_html(_render_page(
+                    message="تم إعادة بناء الباقة الموحّدة (%d قناة، بدائل %d) والمفضلة الذكية (%d قناة) ومزامنة SQLite المشترك." % (
+                        st.get("unified", 0), st.get("fallbacks", 0), st.get("favorites", 0)
+                    )
+                ))
                 return
 
             if self.path == "/update":
                 sid = (form.get("id") or "").strip()
                 res = run_update(sid or None)
-                self._send_html(_render_page(message="تم تحديث %d قناة بنجاح." % res["channels"]))
+                self._send_html(_render_page(
+                    message="تم تحديث %d قناة (استبعاد %d ميت، موحّدة %d، مفضلة ذكية %d)." % (
+                        res["channels"], res.get("dead_removed", 0), res.get("unified", 0), res.get("favorites", 0)
+                    )
+                ))
                 return
 
             if self.path == "/delete":

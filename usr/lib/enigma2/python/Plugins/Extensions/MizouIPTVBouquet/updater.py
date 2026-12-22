@@ -25,7 +25,7 @@ PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 CANONICAL_OWNER = "mizouh1984"
 CANONICAL_REPO = "Mizou-IPTV-Bouquet"
 CANONICAL_BRANCH = "main"
-DEFAULT_VERSION = "2.1.0"
+DEFAULT_VERSION = "2.1.1"
 DEFAULT_OWNER = "mizouh1984"
 DEFAULT_REPO = "Mizou-IPTV-Bouquet"
 DEFAULT_BRANCH = "main"
@@ -37,6 +37,7 @@ UPDATE_FILES = (
     "converter.py",
     "epg_bridge.py",
     "picon_downloader.py",
+    "smart_tools.py",
     "web_server.py",
     "updater.py",
     "plugin.png",

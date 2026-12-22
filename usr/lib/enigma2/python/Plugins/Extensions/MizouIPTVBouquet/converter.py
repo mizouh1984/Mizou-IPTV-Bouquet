@@ -22,8 +22,21 @@ except ImportError:
     from urllib import quote
     from urlparse import urlparse
 
-from .epg_bridge import write_epg_mappings, trigger_epg_pro_refresh
+from .epg_bridge import (
+    write_epg_mappings,
+    trigger_epg_pro_refresh,
+    sync_xmltv_to_epgcache,
+    get_last_epg_status,
+)
 from .picon_downloader import download_picons, download_picons_async
+from .smart_tools import (
+    clean_dead_streams,
+    save_channel_cache,
+    load_channel_cache,
+    remove_channel_cache,
+    build_unified_fallback_bouquet,
+    build_smart_favorites_bouquet,
+)
 
 CONFIG_PATH = "/etc/enigma2/mizou_iptv_config.json"
 BOUQUETS_TV = "/etc/enigma2/bouquets.tv"
@@ -40,7 +53,7 @@ UA_LIST = [
 def default_config():
     return {
         "plugin": "MizouIPTVBouquet",
-        "version": "2.1.0",
+        "version": "2.1.1",
         "epg_bridge": "EPG Pro Mizou1984",
         "sources": [],
         "bouquet": {
@@ -61,6 +74,28 @@ def default_config():
             "ref_mode": "1_0_1",
             "auto_trigger_after_update": True,
             "fallback_to_normalized_name": True,
+            "shared_sqlite_enabled": True,
+            "shared_sqlite_path": "/etc/enigma2/epgpro/mizou_epg_bridge.db",
+            "pull_posters": True,
+        },
+        "epg_translator_ai": {
+            "enabled": True,
+            "plugin_path": "/usr/lib/enigma2/python/Plugins/Extensions/EPGTranslatorAIMizou1984",
+            "auto_trigger_after_update": True,
+            "target_lang": "ar",
+        },
+        "stream_cleaner": {
+            "enabled": True,
+            "probe_mode": "sample",
+            "sample_size": 25,
+            "timeout_sec": 3,
+            "unified_fallback_enabled": True,
+            "unified_bouquet_name": "Mizou Unified Smart",
+        },
+        "smart_favorites": {
+            "enabled": True,
+            "bouquet_name": "Mizou Smart Favorites",
+            "keywords": "beIN, MBC, SSC, Canal+",
         },
         "picons": {
             "enabled": True,
@@ -102,7 +137,17 @@ def normalize_config(cfg):
     base = default_config()
     if not isinstance(cfg, dict):
         return base
-    for key in ("bouquet", "epg_pro_mizou1984", "picons", "schedule", "web_server", "auto_update"):
+    for key in (
+        "bouquet",
+        "epg_pro_mizou1984",
+        "epg_translator_ai",
+        "stream_cleaner",
+        "smart_favorites",
+        "picons",
+        "schedule",
+        "web_server",
+        "auto_update",
+    ):
         if isinstance(cfg.get(key), dict):
             base[key].update(cfg[key])
 
@@ -202,6 +247,9 @@ def upsert_source(entry):
     entry.setdefault("last_updated", "")
     entry.setdefault("channel_count", 0)
     entry.setdefault("output", "ts")
+    entry.setdefault("role", "primary")
+    if entry.get("role") not in ("primary", "backup"):
+        entry["role"] = "primary"
     entry.setdefault("selected_categories", [])
     updated = False
     for i, item in enumerate(sources):
@@ -223,6 +271,10 @@ def delete_source(source_id):
     cfg = load_config()
     cfg["sources"] = [s for s in (cfg.get("sources") or []) if s.get("id") != source_id]
     save_config(cfg)
+    try:
+        remove_channel_cache(source_id)
+    except Exception:
+        pass
     return cfg
 
 
@@ -608,12 +660,22 @@ def _update_single_source(src, cfg, defer_side_effects=True):
     layout = bq.get("layout", "single_marked")
     add_markers = bq.get("add_group_markers", True)
 
+    # Dead stream auto-cleaner (fast sample or full probe with safety rail)
+    cleaner_cfg = cfg.get("stream_cleaner", {})
+    dead_removed = 0
+    if cleaner_cfg.get("enabled", True) and cleaner_cfg.get("probe_mode", "sample") != "off":
+        try:
+            channels, dead_removed = clean_dead_streams(channels, cleaner_cfg, log_fn=_log)
+        except Exception as exc:
+            _log("dead stream cleaner warning: %s" % exc)
+
     grouped = {}
-    for ch in channels:
-        ch["name"] = _clean_bouquet_label(ch.get("name") or ("Channel %d" % ch["order"]))
-        key = "%s|%d" % (ch.get("tvg_id") or ch["name"], ch["order"])
-        ch["stream_ref"] = _build_ref(stype, key, ch["order"], ns_hex, onid_hex)
-        ch["epg_ref"] = _build_ref("1", key, ch["order"], ns_hex, onid_hex)
+    for idx, ch in enumerate(channels, 1):
+        ch["order"] = idx
+        ch["name"] = _clean_bouquet_label(ch.get("name") or ("Channel %d" % idx))
+        key = "%s|%d" % (ch.get("tvg_id") or ch["name"], idx)
+        ch["stream_ref"] = _build_ref(stype, key, idx, ns_hex, onid_hex)
+        ch["epg_ref"] = _build_ref("1", key, idx, ns_hex, onid_hex)
         gname = _clean_bouquet_label(selected_cats.get(ch["group"], ch["group"])) or "General"
         grouped.setdefault(gname, []).append(ch)
 
@@ -643,21 +705,145 @@ def _update_single_source(src, cfg, defer_side_effects=True):
         written_bouquets.append(fn)
 
     _register_bouquets(written_bouquets)
-    xmltv_url = cfg.get("epg_pro_mizou1984", {}).get("xmltv_url") or detected_xmltv
+    xmltv_url = cfg.get("epg_pro_mizou1984", {}).get("xmltv_url") or detected_xmltv or src.get("xmltv_url") or ""
+    if detected_xmltv:
+        src["xmltv_url"] = detected_xmltv
     write_epg_mappings(channels, slug, bname, xmltv_url, cfg)
+
+    try:
+        save_channel_cache(slug, src, channels)
+    except Exception as exc:
+        _log("channel cache save warning: %s" % exc)
 
     picon_cfg = cfg.get("picons", {})
     p_ok, p_fail = (0, 0)
     if picon_cfg.get("auto_download_on_update", True):
         if defer_side_effects:
-            # Download picons in background thread so channel list opens instantly
             download_picons_async(channels, picon_cfg, max_seconds=25)
         else:
             p_ok, p_fail = download_picons(channels, picon_cfg, max_seconds=25)
 
     src["channel_count"] = len(channels)
+    src["dead_removed"] = dead_removed
     src["last_updated"] = time.strftime("%Y-%m-%d %H:%M")
-    return {"channels": len(channels), "bouquets": len(written_bouquets), "picons_ok": p_ok, "picons_fail": p_fail}
+    return {
+        "channels": len(channels),
+        "bouquets": len(written_bouquets),
+        "picons_ok": p_ok,
+        "picons_fail": p_fail,
+        "dead_removed": dead_removed,
+        "xmltv_url": xmltv_url,
+    }
+
+
+def _write_bouquet_file(filename, content):
+    _atomic_write_utf8(os.path.join(ENIGMA2_DIR, filename), content)
+
+
+def rebuild_smart_bouquets(cfg=None, skip_reload=False, defer_side_effects=True):
+    """Build Unified Fallback Bouquet + Smart Favorites Bouquet from cached servers."""
+    if cfg is None:
+        cfg = load_config()
+    cache = load_channel_cache()
+    sources = cfg.get("sources") or []
+    bq = cfg.get("bouquet", {})
+    stype = str(bq.get("stream_type", "4097"))
+    ns_hex = bq.get("namespace_hex", "EEEE0000")
+    onid_hex = bq.get("onid_hex", "1")
+    created = []
+    stats = {"unified": 0, "fallbacks": 0, "favorites": 0, "sqlite_synced": 0}
+
+    def _ref_builder(key, order_num):
+        return _build_ref(stype, key, order_num, ns_hex, onid_hex)
+
+    def _epg_ref_builder(key, order_num):
+        return _build_ref("1", key, order_num, ns_hex, onid_hex)
+
+    def _best_xmltv_url():
+        u = (cfg.get("epg_pro_mizou1984", {}).get("xmltv_url") or "").strip()
+        if u:
+            return u
+        for s in sources:
+            if s.get("xmltv_url"):
+                return str(s.get("xmltv_url")).strip()
+        return ""
+
+    best_xmltv = _best_xmltv_url()
+    cleaner_cfg = cfg.get("stream_cleaner", {})
+    if cleaner_cfg.get("unified_fallback_enabled", True) and len(cache) >= 1:
+        fn, cnt, fb_used, u_channels = build_unified_fallback_bouquet(
+            sources, cache, cfg, _ref_builder, _epg_ref_builder, _write_bouquet_file, log_fn=_log
+        )
+        if fn and cnt > 0:
+            created.append(fn)
+            stats["unified"] = cnt
+            stats["fallbacks"] = fb_used
+            try:
+                write_epg_mappings(
+                    u_channels,
+                    "mizou_unified_smart",
+                    cleaner_cfg.get("unified_bouquet_name") or "Mizou Unified Smart",
+                    best_xmltv,
+                    cfg,
+                )
+                stats["sqlite_synced"] += cnt
+            except Exception as exc:
+                _log("unified sqlite sync warning: %s" % exc)
+
+    fav_cfg = cfg.get("smart_favorites", {})
+    if fav_cfg.get("enabled", True) and len(cache) >= 1:
+        fn, cnt, f_channels = build_smart_favorites_bouquet(
+            sources, cache, cfg, _ref_builder, _epg_ref_builder, _write_bouquet_file, log_fn=_log
+        )
+        if fn and cnt > 0:
+            created.append(fn)
+            stats["favorites"] = cnt
+            try:
+                write_epg_mappings(
+                    f_channels,
+                    "mizou_smart_favorites",
+                    fav_cfg.get("bouquet_name") or "Mizou Smart Favorites",
+                    best_xmltv,
+                    cfg,
+                )
+                stats["sqlite_synced"] += cnt
+            except Exception as exc:
+                _log("favorites sqlite sync warning: %s" % exc)
+
+    if created:
+        _register_bouquets(created)
+        if not skip_reload and cfg.get("schedule", {}).get("reload_bouquets", True):
+            reload_enigma2_bouquets()
+    if not skip_reload:
+        trigger_epg_pro_refresh(cfg, background=defer_side_effects, xmltv_url=best_xmltv, log_fn=_log)
+    return stats
+
+
+def sync_epg_now(cfg=None, background=False):
+    """Run direct XMLTV -> Enigma2 eEPGCache + Shared SQLite sync immediately."""
+    if cfg is None:
+        cfg = load_config()
+    cache = load_channel_cache()
+    channels = []
+    for _sid, entry in cache.items():
+        if isinstance(entry, dict):
+            channels.extend(entry.get("channels") or [])
+    xmltv_url = (cfg.get("epg_pro_mizou1984", {}).get("xmltv_url") or "").strip()
+    if not xmltv_url:
+        for s in (cfg.get("sources") or []):
+            if s.get("xmltv_url"):
+                xmltv_url = str(s.get("xmltv_url")).strip()
+                break
+            if s.get("mode") == "xtream" and s.get("server") and s.get("username"):
+                base = _normalize_xtream_base(s.get("server"))
+                xmltv_url = "%s/xmltv.php?username=%s&password=%s" % (
+                    base, quote(s.get("username") or ""), quote(s.get("password") or "")
+                )
+                break
+    if background:
+        trigger_epg_pro_refresh(cfg, background=True, channels=channels, xmltv_url=xmltv_url, log_fn=_log)
+        return {"ok": True, "background": True, "xmltv_url": xmltv_url}
+    return sync_xmltv_to_epgcache(channels, xmltv_url, cfg, log_fn=_log)
 
 
 def run_update(source_id=None, skip_reload=False, defer_side_effects=True):
@@ -667,16 +853,30 @@ def run_update(source_id=None, skip_reload=False, defer_side_effects=True):
     if not targets:
         raise ValueError("No bouquet/server configured yet. Press Green or use PC Web Panel to add one.")
 
-    totals = {"channels": 0, "bouquets": 0, "picons_ok": 0, "picons_fail": 0}
+    totals = {"channels": 0, "bouquets": 0, "picons_ok": 0, "picons_fail": 0, "dead_removed": 0}
+    last_xmltv = ""
     for src in targets:
         res = _update_single_source(src, cfg, defer_side_effects=defer_side_effects)
         for k in totals:
-            totals[k] += res[k]
+            totals[k] += res.get(k, 0)
+        if res.get("xmltv_url"):
+            last_xmltv = res.get("xmltv_url")
 
     save_config(cfg)
+    try:
+        smart_stats = rebuild_smart_bouquets(cfg, skip_reload=True, defer_side_effects=defer_side_effects)
+        totals["unified"] = smart_stats.get("unified", 0)
+        totals["fallbacks"] = smart_stats.get("fallbacks", 0)
+        totals["favorites"] = smart_stats.get("favorites", 0)
+    except Exception as exc:
+        _log("smart bouquets rebuild warning: %s" % exc)
+        totals["unified"] = 0
+        totals["fallbacks"] = 0
+        totals["favorites"] = 0
+
     if not skip_reload and cfg.get("schedule", {}).get("reload_bouquets", True):
         reload_enigma2_bouquets()
-    trigger_epg_pro_refresh(cfg, background=defer_side_effects)
+    trigger_epg_pro_refresh(cfg, background=defer_side_effects, xmltv_url=last_xmltv, log_fn=_log)
     return totals
 
 

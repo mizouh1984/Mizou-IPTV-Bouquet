@@ -1,6 +1,6 @@
 {
   "plugin": "MizouIPTVBouquet",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "epg_bridge": "EPG Pro Mizou1984",
   "sources": [
     {
@@ -32,7 +32,29 @@
     "auto_build_xtream_xmltv": true,
     "ref_mode": "1_0_1",
     "auto_trigger_after_update": true,
-    "fallback_to_normalized_name": true
+    "fallback_to_normalized_name": true,
+    "shared_sqlite_enabled": true,
+    "shared_sqlite_path": "/etc/enigma2/epgpro/mizou_epg_bridge.db",
+    "pull_posters": true
+  },
+  "epg_translator_ai": {
+    "enabled": true,
+    "plugin_path": "/usr/lib/enigma2/python/Plugins/Extensions/EPGTranslatorAIMizou1984",
+    "auto_trigger_after_update": true,
+    "target_lang": "ar"
+  },
+  "stream_cleaner": {
+    "enabled": true,
+    "probe_mode": "sample",
+    "sample_size": 25,
+    "timeout_sec": 3,
+    "unified_fallback_enabled": true,
+    "unified_bouquet_name": "Mizou Unified Smart"
+  },
+  "smart_favorites": {
+    "enabled": true,
+    "bouquet_name": "Mizou Smart Favorites",
+    "keywords": "beIN, MBC, SSC, Canal+"
   },
   "picons": {
     "enabled": true,
