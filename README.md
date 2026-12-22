@@ -35,7 +35,7 @@ wget -qO- https://raw.githubusercontent.com/mizouh1984/Mizou-IPTV-Bouquet/main/i
 أو تحميل ملف `.ipk` مباشرة من صفحة [Releases](https://github.com/mizouh1984/Mizou-IPTV-Bouquet/releases) وتثبيته عبر:
 
 ```sh
-opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.1.1_all.ipk
+opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.1.2_all.ipk
 ```
 
 بعد التثبيت أعد تشغيل واجهة Enigma2 (`Restart GUI`).
@@ -60,8 +60,8 @@ opkg install /tmp/enigma2-plugin-extensions-mizouiptvbouquet_2.1.1_all.ipk
 1. ارفع محتويات هذا المجلد إلى مستودعك `https://github.com/mizouh1984/Mizou-IPTV-Bouquet`.
 2. لإنشاء نسخة `.ipk` تلقائياً عبر GitHub Actions، أنشئ Tag للإصدار:
    ```sh
-   git tag v2.1.1
-   git push origin v2.1.1
+   git tag v2.1.2
+   git push origin v2.1.2
    ```
 3. سيتم بناء ملف `.ipk` وإرفاقه تلقائياً في صفحة **Releases**.
 

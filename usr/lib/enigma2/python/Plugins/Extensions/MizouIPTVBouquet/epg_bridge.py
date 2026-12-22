@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-EPG Pro Mizou1984 + EPG Translator AI mizou1984 Bridge Module (v2.1.1)
+EPG Pro Mizou1984 + EPG Translator AI mizou1984 Bridge Module (v2.1.2)
 - Links generated IPTV bouquets via XML (channels.xml / sources.xml) with BOTH
   stream_ref (4097/5002) and epg_ref (1:0:1) so Enigma2 IPTV channels always match
 - Downloads XMLTV feeds (.xml or .xml.gz) and imports events directly into
@@ -55,7 +55,7 @@ DEFAULT_SHARED_SQLITE = "/etc/enigma2/epgpro/mizou_epg_bridge.db"
 EPG_STATUS_PATH = "/etc/enigma2/mizou_epg_status.json"
 CHANNEL_CACHE_PATH = "/etc/enigma2/mizou_iptv_channels_cache.json"
 MAX_XMLTV_BYTES = 40 * 1024 * 1024
-UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.1.1)"
+UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.1.2)"
 
 KNOWN_SQLITE_PATHS = [
     DEFAULT_SHARED_SQLITE,

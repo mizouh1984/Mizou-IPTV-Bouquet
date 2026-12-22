@@ -25,7 +25,7 @@ PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 CANONICAL_OWNER = "mizouh1984"
 CANONICAL_REPO = "Mizou-IPTV-Bouquet"
 CANONICAL_BRANCH = "main"
-DEFAULT_VERSION = "2.1.1"
+DEFAULT_VERSION = "2.1.2"
 DEFAULT_OWNER = "mizouh1984"
 DEFAULT_REPO = "Mizou-IPTV-Bouquet"
 DEFAULT_BRANCH = "main"
@@ -247,25 +247,74 @@ def _clean_bytecode(py_path):
             pass
 
 
+def _resolve_file_url(base, rel_prefix, fname):
+    if rel_prefix:
+        return "%s/%s/%s" % (base, rel_prefix.strip("/"), fname)
+    return "%s/%s" % (base, fname)
+
+
+def _commit_staged_file(tmp, dest):
+    try:
+        os.rename(tmp, dest)
+        return
+    except OSError:
+        # Fallback if os.rename fails on older filesystems
+        with open(tmp, "rb") as rf:
+            data = rf.read()
+        with open(dest, "wb") as wf:
+            wf.write(data)
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+
+
 def apply_update(cfg=None):
     info = check_for_update(cfg)
     base = info["raw_base"]
+    rel_candidates = [PLUGIN_REL_BASE, "MizouIPTVBouquet", ""]
+    chosen_prefix = PLUGIN_REL_BASE
+    # Probe __init__.py across layouts so online update works even if files are at repo root
+    first_init_data = None
+    last_probe_exc = None
+    for prefix in rel_candidates:
+        probe_url = _resolve_file_url(base, prefix, "__init__.py")
+        try:
+            data = _fetch_bytes(probe_url, timeout=18)
+            if data and len(data) >= 16:
+                head = data[:120].decode("utf-8", errors="ignore").lstrip().lower()
+                if not head.startswith("<!doctype") and not head.startswith("<html"):
+                    chosen_prefix = prefix
+                    first_init_data = data
+                    break
+        except Exception as exc:
+            last_probe_exc = exc
+            _log("Probe failed for %s: %s" % (probe_url, exc))
+    if first_init_data is None:
+        raise IOError("Could not locate plugin files at %s (%s)" % (base, last_probe_exc))
+
     staged = []
     try:
         for fname in UPDATE_FILES:
-            url = "%s/%s/%s" % (base, PLUGIN_REL_BASE, fname)
-            try:
-                data = _fetch_bytes(url, timeout=22)
-            except Exception as exc:
-                if fname.endswith(".png"):
-                    _log("Skipping optional icon %s: %s" % (fname, exc))
-                    continue
-                raise
+            if fname == "__init__.py" and first_init_data is not None:
+                data = first_init_data
+            else:
+                url = _resolve_file_url(base, chosen_prefix, fname)
+                try:
+                    data = _fetch_bytes(url, timeout=22)
+                except Exception as exc:
+                    if fname.endswith(".png"):
+                        _log("Skipping optional icon %s: %s" % (fname, exc))
+                        continue
+                    raise
             if not data or len(data) < 16:
                 if fname.endswith(".png"):
                     continue
                 raise ValueError("Downloaded file is empty: %s" % fname)
             if fname.endswith(".py"):
+                # Strip UTF-8 BOM if present so compile() never fails on edited files
+                if data.startswith(b"\xef\xbb\xbf"):
+                    data = data[3:]
                 head = data[:120].decode("utf-8", errors="ignore").lstrip().lower()
                 if head.startswith("<!doctype") or head.startswith("<html"):
                     raise ValueError("Unexpected HTML response while updating %s" % fname)
@@ -280,14 +329,14 @@ def apply_update(cfg=None):
                 pass
             staged.append((fname, tmp, dest))
 
-        # Commit all staged files atomically only after every .py downloaded and compiled cleanly
+        # Commit all staged files only after every .py downloaded and compiled cleanly
         updated = []
         for fname, tmp, dest in staged:
-            os.rename(tmp, dest)
+            _commit_staged_file(tmp, dest)
             if fname.endswith(".py"):
                 _clean_bytecode(dest)
             updated.append(fname)
-        _log("Applied update v%s -> v%s (%d files)" % (info["current"], info["latest"], len(updated)))
+        _log("Applied update v%s -> v%s (%d files, prefix='%s')" % (info["current"], info["latest"], len(updated), chosen_prefix))
         return {
             "current": info["current"],
             "latest": info["latest"],

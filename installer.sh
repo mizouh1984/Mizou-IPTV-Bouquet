@@ -12,7 +12,7 @@ CONF_FILE="/etc/enigma2/mizou_iptv_config.json"
 echo "[1/4] Preparing directories..."
 mkdir -p "$PLUGIN_DIR" /etc/enigma2/epgpro /usr/share/enigma2/picon
 
-echo "[2/4] Downloading plugin files & icon from GitHub (v2.1.1)..."
+echo "[2/4] Downloading plugin files & icon from GitHub (v2.1.2)..."
 TS="$(date +%s)"
 for f in __init__.py plugin.py converter.py epg_bridge.py picon_downloader.py smart_tools.py web_server.py updater.py plugin.png plugin_fhd.png; do
   if wget -q --no-check-certificate "$RAW_BASE/usr/lib/enigma2/python/Plugins/Extensions/MizouIPTVBouquet/$f?t=$TS" -O "$PLUGIN_DIR/$f.tmp" && [ -s "$PLUGIN_DIR/$f.tmp" ]; then

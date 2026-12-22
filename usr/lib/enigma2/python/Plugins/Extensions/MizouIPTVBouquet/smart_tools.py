@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Smart Bouquet Engine for Mizou IPTV Bouquet (v2.1.1)
+Smart Bouquet Engine for Mizou IPTV Bouquet (v2.1.2)
 1. Dead Stream Auto-Cleaner (fast sample or full HTTP probe with safety threshold)
 2. Unified Smart Fallback Bouquet (Primary -> Backup automatic failover per channel)
 3. Smart Favorites / Cross-Server Bouquet (keyword extraction across ALL servers)

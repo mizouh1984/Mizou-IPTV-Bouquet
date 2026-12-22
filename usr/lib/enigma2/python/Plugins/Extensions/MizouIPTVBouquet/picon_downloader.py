@@ -17,7 +17,7 @@ except ImportError:
     from urllib2 import Request, urlopen
     from urlparse import urlparse
 
-UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.1.1)"
+UA = "Mozilla/5.0 (Enigma2; MizouIPTVBouquet/2.1.2)"
 
 
 def normalize_snp(name):

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Mizou IPTV Bouquet Plugin for Enigma2 (v2.1.1)
+Mizou IPTV Bouquet Plugin for Enigma2 (v2.1.2)
 - Auto-detected Full HD (1920x1080) & HD (1280x720) skins
 - Redesigned card-style Server/Bouquet list with status bar, mode badge & host subtitle
 - Automatic update notification popup when opening the plugin
@@ -70,7 +70,7 @@ from .updater import check_for_update, apply_update, get_current_version
 
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
 _AUTO_TIMER = None
-_UPDATE_PROMPTED_VERSION = None
+_UPDATE_STATE = {"prompted_version": None}
 
 
 def _is_fhd():
@@ -217,10 +217,13 @@ class _MainThreadJobRunner(object):
         self._pending = None
         self._busy = False
         self.stop()
-        if status == "ok" and self._on_done:
-            self._on_done(payload)
-        elif status == "err" and self._on_error:
-            self._on_error(payload)
+        try:
+            if status == "ok" and self._on_done:
+                self._on_done(payload)
+            elif status == "err" and self._on_error:
+                self._on_error(payload)
+        except Exception:
+            _log_crash("JobRunner callback")
 
 
 def _build_server_entry(src, fhd=True, alt=False):
@@ -515,7 +518,7 @@ class MizouIPTVAddScreen(ConfigListScreen, Screen):
 
 class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1600,868" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.2" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1600,116" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,116" size="1600,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,18" size="200,80" alphatest="blend" />
@@ -528,7 +531,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVSettingsScreen" position="center,center" size="1060,600" title="Settings (MENU) - Mizou IPTV Bouquet v2.1.2" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1060,76" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,76" size="1060,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="20,18" size="100,40" alphatest="blend" />
@@ -738,7 +741,7 @@ class MizouIPTVSettingsScreen(ConfigListScreen, Screen):
 
 class MizouIPTVBouquetScreen(Screen):
     _SKIN_FHD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1720,900" title="Mizou IPTV Bouquet v2.1.2" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1720,118" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,118" size="1720,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="32,19" size="200,80" alphatest="blend" />
@@ -760,7 +763,7 @@ class MizouIPTVBouquetScreen(Screen):
     </screen>
     """
     _SKIN_HD = """
-    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.1.1" flags="wfNoBorder" backgroundColor="#0b1117">
+    <screen name="MizouIPTVBouquetScreen" position="center,center" size="1140,620" title="Mizou IPTV Bouquet v2.1.2" flags="wfNoBorder" backgroundColor="#0b1117">
       <eLabel position="0,0" size="1140,80" backgroundColor="#101925" zPosition="-1" />
       <eLabel position="0,80" size="1140,2" backgroundColor="#1e3a5f" zPosition="1" />
       <widget name="logo" position="24,20" size="100,40" alphatest="blend" />
@@ -790,6 +793,8 @@ class MizouIPTVBouquetScreen(Screen):
         self._job = _MainThreadJobRunner()
         self._update_job = _MainThreadJobRunner()
         self._layout_checked = False
+        self._closed = False
+        self._pending_update_info = None
         self["logo"] = Pixmap()
         self["title"] = Label("Mizou IPTV Bouquet  v%s" % get_current_version())
         self["header"] = Label("")
@@ -825,6 +830,7 @@ class MizouIPTVBouquetScreen(Screen):
                 pass
 
     def _close(self):
+        self._closed = True
         self._job.stop()
         self._update_job.stop()
         self.close()
@@ -940,77 +946,121 @@ class MizouIPTVBouquetScreen(Screen):
         if answer and TryQuitMainloop is not None:
             self.session.open(TryQuitMainloop, 3)
 
-    def _promptInstallUpdate(self, info):
-        def _do_install(answer):
-            if not answer:
-                return
-            self["footer"].setText("Downloading & verifying v%s..." % info["latest"])
-            started = self._update_job.start(
-                apply_update,
-                lambda res: (
-                    self["title"].setText("Mizou IPTV Bouquet  v%s  (Restart GUI)" % res["latest"]),
-                    self.refreshList(),
-                    self.session.openWithCallback(
-                        self._restartGuiPrompt,
-                        MessageBox,
-                        "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
-                            res["current"], res["latest"], res["updated_files"]
-                        ),
-                        MessageBox.TYPE_YESNO,
-                    ),
+    def _onUpdateApplied(self, res):
+        if self._closed:
+            return
+        try:
+            self["title"].setText("Mizou IPTV Bouquet  v%s  (Restart GUI)" % res["latest"])
+            self.refreshList()
+            self.session.openWithCallback(
+                self._restartGuiPrompt,
+                MessageBox,
+                "Updated v%s -> v%s (%d files).\nRestart Enigma2 GUI now to apply?" % (
+                    res["current"], res["latest"], res["updated_files"]
                 ),
-                lambda exc: (
-                    self.refreshList(),
-                    self.session.open(MessageBox, "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=12),
-                ),
+                MessageBox.TYPE_YESNO,
             )
-            if not started:
-                self["footer"].setText("Update already running...")
+        except Exception:
+            _log_crash("onUpdateApplied")
 
+    def _onUpdateApplyError(self, exc):
+        if self._closed:
+            return
+        try:
+            self.refreshList()
+            self.session.open(
+                MessageBox,
+                "Auto-update failed: %s\n\nCheck /tmp/mizou_iptv.log" % exc,
+                MessageBox.TYPE_ERROR,
+                timeout=12,
+            )
+        except Exception:
+            _log_crash("onUpdateApplyError")
+
+    def _onUpdateConfirmInstall(self, answer):
+        if not answer or self._closed:
+            return
+        info = self._pending_update_info or {}
+        latest = str(info.get("latest") or "")
+        self["footer"].setText("Downloading & verifying v%s..." % latest)
+        started = self._update_job.start(
+            apply_update,
+            self._onUpdateApplied,
+            self._onUpdateApplyError,
+        )
+        if not started:
+            self["footer"].setText("Update already running...")
+
+    def _promptInstallUpdate(self, info):
+        if self._closed or not isinstance(info, dict):
+            return
+        self._pending_update_info = info
         self.session.openWithCallback(
-            _do_install,
+            self._onUpdateConfirmInstall,
             MessageBox,
             "New update available!\n\nVersion: v%s  (current: v%s)\nDo you want to download and install it now?" % (
-                info["latest"], info["current"]
+                info.get("latest", ""), info.get("current", get_current_version())
             ),
             MessageBox.TYPE_YESNO,
         )
 
-    def _checkUpdateOnOpen(self):
-        global _UPDATE_PROMPTED_VERSION
-
-        def _found(info):
-            if info.get("has_update"):
-                latest = str(info.get("latest") or "")
+    def _onAutoUpdateFound(self, info):
+        if self._closed or not isinstance(info, dict):
+            return
+        if info.get("has_update"):
+            latest = str(info.get("latest") or "")
+            try:
                 self["footer"].setText("Update v%s available! Press INFO to install." % latest)
-                if latest and _UPDATE_PROMPTED_VERSION != latest:
-                    _UPDATE_PROMPTED_VERSION = latest
-                    self._promptInstallUpdate(info)
+            except Exception:
+                pass
+            if latest and _UPDATE_STATE.get("prompted_version") != latest:
+                _UPDATE_STATE["prompted_version"] = latest
+                self._promptInstallUpdate(info)
 
-        self._update_job.start(check_for_update, _found)
+    def _onAutoUpdateCheckError(self, _exc):
+        # Never interrupt or crash the user if GitHub is unreachable during startup check
+        return
+
+    def _checkUpdateOnOpen(self):
+        self._update_job.start(
+            check_for_update,
+            self._onAutoUpdateFound,
+            self._onAutoUpdateCheckError,
+        )
+
+    def _onUpdateChecked(self, info):
+        if self._closed:
+            return
+        self.refreshList()
+        if not isinstance(info, dict) or not info.get("has_update"):
+            self.session.open(
+                MessageBox,
+                "Mizou IPTV Bouquet is up to date (v%s)." % (
+                    (info or {}).get("current", get_current_version()) if isinstance(info, dict) else get_current_version()
+                ),
+                MessageBox.TYPE_INFO,
+                timeout=6,
+            )
+            return
+        self._promptInstallUpdate(info)
+
+    def _onUpdateCheckError(self, exc):
+        if self._closed:
+            return
+        self.refreshList()
+        self.session.open(
+            MessageBox,
+            "Could not check for updates: %s\n\nCheck /tmp/mizou_iptv.log" % exc,
+            MessageBox.TYPE_ERROR,
+            timeout=10,
+        )
 
     def autoUpdatePlugin(self):
         self["footer"].setText("Checking GitHub for updates...")
-
-        def _checked(info):
-            self.refreshList()
-            if not info.get("has_update"):
-                self.session.open(
-                    MessageBox,
-                    "Mizou IPTV Bouquet is up to date (v%s)." % info.get("current", get_current_version()),
-                    MessageBox.TYPE_INFO,
-                    timeout=6,
-                )
-                return
-            self._promptInstallUpdate(info)
-
         started = self._update_job.start(
             check_for_update,
-            _checked,
-            lambda exc: (
-                self.refreshList(),
-                self.session.open(MessageBox, "Could not check for updates: %s\n\nCheck /tmp/mizou_iptv.log" % exc, MessageBox.TYPE_ERROR, timeout=10),
-            ),
+            self._onUpdateChecked,
+            self._onUpdateCheckError,
         )
         if not started:
             self["footer"].setText("Update check already running...")

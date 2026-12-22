@@ -167,7 +167,7 @@ function toggleMode(v){
 <body><div class="wrap">
 <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px">
 <div>
-<h1>Mizou IPTV Bouquet <span class="sub mono">v2.1.1</span></h1>
+<h1>Mizou IPTV Bouquet <span class="sub mono">v2.1.2</span></h1>
 <div class="sub">واجهة إدارة السيرفرات والباقات من الكمبيوتر · مرتبطة بـ EPG Pro Mizou1984 وتحميل الشعارات تلقائياً</div>
 </div>
 <form method="post" action="/self-update">
